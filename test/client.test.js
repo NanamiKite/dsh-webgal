@@ -13,17 +13,22 @@ const requireReact = (id) => { if (id === 'react') return React; throw new Error
 /** 执行 client.js 并返回它向 __ModuleLoader__ 注册的 { id, factory }。 */
 function loadClientSpec() {
   let spec;
-  globalThis.window = { __ModuleLoader__: { load: (s) => { spec = s; } }, open: () => {} };
+  globalThis.window = { __ModuleLoader__: { load: (s) => { spec = s; } }, open: () => {}, confirm: () => true };
   new Function('window', 'require', readFileSync(SOURCE, 'utf8'))(globalThis.window, requireReact);
   return spec;
 }
 
-/** 记录型 ctx：收集 effect、slot 与 tab 注册。 */
+/** 记录型 ctx：收集 effect、slot 与 tab 注册；写入通道都是可断言的占位函数。 */
 function fakeCtx() {
   const calls = { effects: [], tabTypes: [], slotRegisters: [], slotInjects: [] };
   const ctx = {
     locale: { getSnapshot: () => ({ active: 'zh-CN' }) },
-    remote: { workspaceFiles: { search: async () => ({ ok: true, value: { matches: [] } }), read: async () => ({ ok: false, error: new Error('x') }) } },
+    remote: {
+      workspaceFiles: { search: async () => ({ ok: true, value: { matches: [] } }), read: async () => ({ ok: false, error: new Error('x') }) },
+      commands: { execute: async () => ({ ok: true, value: { result: { kind: 'success', text: 'done' } } }) },
+    },
+    fileUpload: { upload: async () => ({ ok: false, error: new Error('no upload') }) },
+    sidebarRight: { float() {}, dock() {} },
     effect: (fn) => fn(),
     sidebarRightTabs: { register: (def) => { calls.tabTypes.push(def); return () => {}; } },
     slots: {
@@ -38,7 +43,7 @@ test('client.js registers under the bundle id and exports the required services'
   const spec = loadClientSpec();
   assert.equal(spec.id, '@local/dsh-webgal');
   const mod = spec.factory(requireReact);
-  assert.deepEqual(mod.inject, ['slots', 'locale', 'sidebarRightTabs', 'remote', 'remote.workspaceFiles']);
+  assert.deepEqual(mod.inject, ['slots', 'locale', 'sidebarRightTabs', 'sidebarRight', 'remote', 'remote.workspaceFiles', 'remote.commands', 'fileUpload']);
   assert.equal(typeof mod.apply, 'function');
 });
 
@@ -64,8 +69,10 @@ test('apply registers a webgal tab type with a guide entry and a keyed pane body
 
   const props = body.opts.inject('session-1');
   assert.equal(props.sessionId, 'session-1');
-  assert.equal(typeof props.files.search, 'function');
-  assert.equal(typeof props.files.read, 'function');
+  assert.equal(props.files, ctx.remote.workspaceFiles, 'reads go through remote.workspaceFiles');
+  assert.equal(props.commands, ctx.remote.commands, 'writes go through remote.commands');
+  assert.equal(props.fileUpload, ctx.fileUpload, 'dropped files are staged through ctx.fileUpload');
+  assert.equal(props.sidebarRight, ctx.sidebarRight, 'pop-out uses the sidebar face');
   assert.equal(props.locale, 'zh-CN');
 });
 
@@ -74,22 +81,85 @@ test('the panel renders localized loading and no-project states through React', 
   const { ctx, calls } = fakeCtx();
   mod.apply(ctx);
   const Panel = calls.slotRegisters[0].Component;
-  const files = ctx.remote.workspaceFiles;
+  const { files, commands, fileUpload } = ctx.remote;
+  const props = { sessionId: 's', files, commands, fileUpload, sidebarRight: ctx.sidebarRight };
 
   // 服务端渲染不跑 useEffect，所以只能看到初始 loading 态；它验证了组件能无错渲染并按 locale 取词。
-  assert.match(renderToStaticMarkup(React.createElement(Panel, { sessionId: 's', files, locale: 'zh-CN' })), /正在读取工程状态/);
-  assert.match(renderToStaticMarkup(React.createElement(Panel, { sessionId: 's', files, locale: 'en' })), /Reading project status/);
+  assert.match(renderToStaticMarkup(React.createElement(Panel, { ...props, locale: 'zh-CN' })), /正在读取工程状态/);
+  assert.match(renderToStaticMarkup(React.createElement(Panel, { ...props, locale: 'en' })), /Reading project status/);
 });
 
-test('static review guards: theme tokens exist, layout is single-column, no tool-parameter syntax in copy', () => {
+test('a loaded project renders the overview: preview frame, chapters, diagnostics, asset zones and pop-out', () => {
+  const status = {
+    title: '爱素糖', story: { title: '爱素糖', characters: [{ id: 'soyo', name: '祥子' }], chapters: [{ id: 'ch1', title: '放学后', scene: 'chapter1.txt', branches: [{ label: '去天台', to: 'ch2' }] }, { id: 'ch2', title: '文化祭', scene: '' }] },
+    scenes: ['chapter1.txt', 'start.txt'], assets: { background: ['sunset_sky.jpg'], scene: ['chapter1.txt', 'start.txt'] },
+    diagnostics: [{ file: 'chapter1.txt', line: 3, severity: 'error', code: 'ASSET_NOT_FOUND', message: 'missing' }], diagnosticsTruncated: 0,
+    summary: { files: 2, errors: 1, warnings: 0 }, preview: 'http://127.0.0.1:7904/', updatedAt: '2026-12-01T00:00:00.000Z',
+  };
+  const html = renderLoaded(status, { 0: { status, path: 'examples/ansugar/.webgal-status.json' } });
+  assert.match(html, /<iframe[^>]+src="http:\/\/127\.0\.0\.1:7904\/"[^>]+aspect-ratio:16 ?\/ ?9/, 'game frame is embedded at 16:9');
+  assert.match(html, /弹出横屏窗口/);
+  assert.match(html, /放学后/, 'chapter titles render');
+  assert.match(html, /title="打开脚本 ch2\.txt"[^>]*><strong>文化祭/, 'a chapter without a scene falls back to <id>.txt');
+  assert.match(html, /未写/, 'and is marked unwritten');
+  assert.match(html, /去天台→ch2/, 'branches render');
+  assert.match(html, /chapter1\.txt:3/, 'diagnostics render with file:line');
+  assert.match(html, /background/, 'asset zones render');
+  assert.match(html, /sunset_sky\.jpg/);
+  assert.match(html, /1 个错误需要修复/);
+  assert.doesNotMatch(html, /grid-template-columns/, 'narrow container stays single-column (width unmeasured)');
+});
+
+test('the outline editor renders every story field and the script editor shows the dirty state and per-file diagnostics', () => {
+  const status = {
+    title: 'T', story: { title: 'T', premise: 'P', notes: 'N', characters: [{ id: 'soyo', name: '祥子', role: '主角', figure: 'figure/soyo.png' }], chapters: [{ id: 'ch1', title: '放学后', scene: 'chapter1.txt', summary: 'S', branches: [{ label: '去天台', to: 'ch2' }] }, { id: 'ch2' }] },
+    scenes: ['chapter1.txt'], assets: {}, diagnostics: [{ file: 'chapter1.txt', line: 2, severity: 'warning', code: 'ORPHAN_SCENE', message: 'orphan' }],
+    diagnosticsTruncated: 0, summary: { files: 1, errors: 0, warnings: 1 }, preview: null, updatedAt: null,
+  };
+  const outline = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'outline' });
+  assert.match(outline, /编辑大纲/);
+  for (const text of ['故事前提', '设定笔记', '添加人物', '添加章节', 'figure\/soyo\.png', '去天台', '— 去向 —', '<option value="ch2" selected="">ch2</option>']) assert.match(outline, new RegExp(text), text);
+  assert.match(outline, /启动预览/, 'preview can be started from any view');
+
+  const script = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content: 'WebGAL:Hi;\n', saved: 'WebGAL:Hi;\njumpLabel:end;\n', jumpLine: 2, chapterId: null } });
+  assert.match(script, /脚本编辑/);
+  assert.match(script, /有未保存的修改/);
+  assert.match(script, /WebGAL:Hi;&#x27;|WebGAL:Hi;/, 'textarea shows the scene text');
+  assert.match(script, /chapter1\.txt:2/, 'diagnostics filtered to the open scene');
+  assert.match(script, /Ctrl\+S/, 'save hint');
+});
+
+/** 用状态注入做服务端渲染：第 n 个 useState（Panel 自己的 hook 顺序）用 overrides[n] 替代初值。 */
+function renderLoaded(status, overrides) {
+  let index = 0;
+  const ShimReact = { ...React, useState: (init) => { const r = React.useState(init); const value = overrides[index++]; return value === undefined ? r : [value, r[1]]; } };
+  const spec = loadClientSpec();
+  const mod = spec.factory((id) => { if (id === 'react') return ShimReact; throw new Error(`unexpected require: ${id}`); });
+  const { ctx, calls } = fakeCtx();
+  mod.apply(ctx);
+  return renderToStaticMarkup(React.createElement(calls.slotRegisters[0].Component, {
+    sessionId: 's', files: ctx.remote.workspaceFiles, commands: ctx.remote.commands, fileUpload: ctx.fileUpload, sidebarRight: ctx.sidebarRight, locale: 'zh-CN',
+  }));
+}
+
+test('static review guards: theme tokens exist, two-column grid only in the wide branch, write channel shapes', () => {
   const src = readFileSync(SOURCE, 'utf8');
   // 只用宿主 design-platform.css 里真实存在的 token（已逐一核实），不再有 danger/warning/accent 等不存在的名字
   const used = [...new Set([...src.matchAll(/var\((--dsw-alias-[a-z0-9-]+)\)/g)].map((m) => m[1]))];
   for (const token of used) assert.ok(/--dsw-alias-(state-error-primary|state-warn-label|button-primary-fill|button-primary-hover|label-on-color|border-l1|label-secondary|label-tertiary|interactive-bg-hover)$/.test(token), `unexpected token ${token}`);
   assert.ok(!/--dsw-alias-color-/.test(src), 'no made-up --dsw-alias-color-* names');
-  assert.ok(!/gridTemplateColumns/.test(src), 'single column layout');
+  // 单列是默认布局；唯一的 grid 出现在“宽容器且在概览”的分支里
+  const grids = src.split('\n').filter((line) => /gridTemplateColumns/.test(line));
+  assert.equal(grids.length, 1);
+  assert.match(grids[0], /wide \? \{/);
+  assert.match(src, /const wide = width >= WIDE_WIDTH && view === 'overview'/);
+  assert.match(src, /aspectRatio: '16 \/ 9'/, 'game frame keeps the 16:9 aspect instead of stretching');
   assert.ok(!/action: start/.test(src), 'copy does not leak tool argument syntax');
   assert.match(src, /respectGitignore: false/, 'status file is found even when gitignored');
   assert.match(src, /excludedPaths: \[\]/, 'search request carries every required wire field');
   assert.match(src, /mode: 'no-cors'/, 'preview liveness probe does not trip CORS');
+  // 写入通道：命令行 + 文件回执附件（dsh-commands CommandSubmitAttachment 的 file 变体）
+  assert.match(src, /`\/webgal \$\{JSON\.stringify\(req\)\}`/);
+  assert.match(src, /\{ type: 'file', receiptId: uploaded\.value\.receiptId \}/);
+  assert.match(src, /commands\.execute\(sessionId, /);
 });
