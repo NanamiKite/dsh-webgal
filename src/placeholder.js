@@ -183,4 +183,4 @@ export function guessMood(text) {
   return 'neutral';
 }
 
-export const MOOD_NAMES = [...Object.keys(MOODS), 'neutral'];
+export const MOOD_NAMES = Object.keys(MOODS);

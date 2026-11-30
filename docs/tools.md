@@ -1,8 +1,21 @@
 # 工具（Tools）
 
-插件向 Agent 注册五个工具。每个工具的参数校验、路径解析和输出渲染在 `tools.js`，核心逻辑是 `src/` 里的纯函数。
+插件向 Agent 注册七个工具。每个工具的参数校验、路径解析和输出渲染在 `tools.js`，核心逻辑是 `src/` 里的纯函数。
 
 相对 `project_dir` 基于 Session 工作目录解析，绝对路径原样使用。
+
+## 推荐工作流
+
+```
+webgal_init            建工程
+webgal_story write     定大纲：人物、章节、分支
+webgal_write_scene     逐章写剧本；每次写入自动 lint
+webgal_asset           按 lint 的 ASSET_NOT_FOUND 提示补齐素材
+webgal_lint_scene      全工程复查，直到零诊断
+webgal_preview         启动本地预览，在浏览器试玩
+```
+
+跨会话继续时先 `webgal_story read`，再写下一章。
 
 ## webgal_init
 
@@ -82,3 +95,49 @@ webgal_preview(project_dir, action, port?)
 - 插件卸载时停止全部预览服务。
 
 要预览完整的游戏画面，工程根目录需要有预编译的 WebGAL 运行时（`index.html` 及资源），通过[安装与配置](installation.md)的 `runtimeTemplate` 挂载。
+
+## webgal_story
+
+```
+webgal_story(project_dir, action, patch?)
+```
+
+读写 `game/story.json`——剧本大纲的单一事实来源。
+
+| action | 行为 |
+|---|---|
+| `read` | 返回大纲文本；文件不存在时 `exists: false` |
+| `write` | 把 `patch` 合并进 `story.json`，数组整体替换 |
+
+`patch` 的顶层字段：
+
+| 字段 | 类型 | 含义 |
+|---|---|---|
+| `title` / `premise` / `notes` | string | 标题、世界观、写作备注 |
+| `characters` | `[{ id, name?, role?, figure? }]` | 人物；`figure` 是 `game/figure` 下的立绘路径 |
+| `chapters` | `[{ id, title?, scene?, summary?, branches? }]` | 章节；`scene` 是 `.txt` 路径，`branches` 是 `[{ label?, to }]` |
+
+约束：章节 `id` 唯一；`branches[].to` 必须指向已有的章节 `id`；非法 patch 不写文件，直接报错。
+
+## webgal_asset
+
+```
+webgal_asset(project_dir, kind, name, description?, mood?, color?, overwrite?)
+```
+
+生成一个素材写入 `game/<dir>/<name>.<ext>`，并把描述和来源记到 `assets_meta.json`，之后 `webgal_list_assets` 会带出来。
+
+| kind | 目录 | 格式 | 默认 provider 生成的内容 |
+|---|---|---|---|
+| `background` | `game/background` | PNG 2560×1440 | 按 `mood` 或从 `description` 猜的氛围，生成竖直渐变加地平线光带 |
+| `figure` | `game/figure` | PNG 1200×2000 透明 | 带浅色头部的人形剪影，`color` 指定主色 |
+| `bgm` | `game/bgm` | WAV | 2 秒静音 |
+| `vocal` | `game/vocal` | WAV | 2 秒静音 |
+
+- `name` 会被转小写并 slug 化，所以文件名跨平台一致；脚本里引用的路径要和返回的 `path` 一致。
+- 同名文件已存在时不覆盖（`created: false`），设 `overwrite: true` 才替换。
+- `mood` 可选值：`day` `sunset` `night` `indoor` `rain` `snow` `forest` `sea` `city` `dark` `neutral`。不传时按 `description` 里的关键词猜，天气和场所优先于时段。
+
+`webgal_lint_scene` 报 `ASSET_NOT_FOUND` 时，消息末尾会直接写明用哪个 `kind` 生成，Agent 据此调用即可清零。
+
+provider 是可替换的：`createAssetService([provider, ...])` 按优先级取第一个支持该 kind 的 provider。生成式 API 的接入点就是这个列表，见[开发](development.md)。

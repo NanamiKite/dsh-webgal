@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "WebGAL 工具链",
-    "description": "为 Agent 提供五个纯本地、零依赖的 WebGAL 视觉小说制作工具：webgal_init 初始化工程（game/config.txt、game/scene/start.txt 及 background、figure、bgm、vocal 目录）；webgal_list_assets 列出 game/ 下真实存在的文件，并把 assets_meta.json 的条目作为 meta 合并返回；webgal_lint_scene 对剧本做确定性的语法、资源引用与控制流三层检查，诊断精确到文件和行号；webgal_write_scene 写入场景并立即校验；webgal_preview 在 127.0.0.1 启动本地静态服务，返回浏览器可打开的预览地址。所有检查都只读本地文件，不调用模型或网络服务。相对工程路径基于会话工作目录解析。可选插件配置 runtimeTemplate 指向预编译的 WebGAL 运行时目录，webgal_init 会把它复制进新工程供预览使用；未配置时只创建 game/ 目录。工具在进程内运行、不受工作区沙箱限制，预览服务仅本机可访问。关闭插件会移除这五个工具并停止运行中的预览服务。"
+    "description": "为 Agent 提供七个纯本地、零依赖的 WebGAL 视觉小说制作工具：webgal_init 初始化工程；webgal_story 读写 game/story.json 的大纲（人物、章节、分支），跨会话保持剧情一致；webgal_write_scene 写入场景并立即做语法、资源引用与控制流三层检查，诊断精确到文件和行号；webgal_asset 生成素材写入 game/ 并登记到 assets_meta.json，默认 provider 程序化生成渐变背景、剪影立绘和静音音频；webgal_list_assets 列出真实存在的文件及元数据；webgal_lint_scene 全工程复查；webgal_preview 在 127.0.0.1 启动本地静态预览。所有检查和默认素材生成都只读本地文件，不调用模型或网络服务。相对工程路径基于会话工作目录解析。可选插件配置 runtimeTemplate 指向预编译的 WebGAL 运行时目录供预览使用。工具在进程内运行、不受工作区沙箱限制。关闭插件会移除工具并停止预览服务。"
   }
 }

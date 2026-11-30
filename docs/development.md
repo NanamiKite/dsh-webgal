@@ -4,7 +4,7 @@
 
 ```
 index.js              插件入口：apply() 注册工具，卸载时停止预览服务
-tools.js              五个 ToolDefinition：参数校验、工作目录解析、输出渲染
+tools.js              七个 ToolDefinition：参数校验、工作目录解析、输出渲染
 src/
   args.js             工具参数校验（DSH 支持的 JSON Schema 子集）
   parser.js           WebGAL 脚本 → 语句列表
@@ -16,16 +16,36 @@ src/
   project.js          webgal_init 的工程初始化
   scene-writer.js     webgal_write_scene 的写入与自动 lint
   preview-server.js   node:http 静态服务与按工程的管理器
+  story.js            game/story.json 的校验、读写与渲染
+  placeholder.js      零依赖位图编码（PNG / WAV）与占位素材生成
+  asset-provider.js   provider 注册表：生成 → 写入 game/ → 更新 assets_meta.json
 test/                 node:test 测试与 fixture
 docs/                 按功能划分的文档
 ```
 
 `src/` 不依赖 DSH，可以单独测试。
 
+## 素材 provider
+
+`createAssetService(providers)` 接受按优先级排列的 provider 列表，每个 provider：
+
+```js
+{
+  id: 'my-provider',
+  kinds: ['background', 'figure'],   // 省略则支持全部 kind
+  async generate(spec) {
+    // spec: { kind, name, description, mood, color }
+    return { data: Buffer, ext: '.png', meta: { ... } };  // meta 合并进 assets_meta.json
+  }
+}
+```
+
+第一个支持该 `kind` 的 provider 生效，其余作为回退。默认只有 `placeholder`。接入生成式 API 时，在 `index.js` 里把它放进列表首位即可；这是唯一需要引入第三方依赖的地方，`src/` 其余部分保持零依赖。
+
 ## 测试
 
 ```
-npm test           纯逻辑：参数校验、解析器、扫描器、三层 lint、初始化、写入、预览服务
+npm test           纯逻辑：参数校验、解析器、扫描器、三层 lint、初始化、写入、预览、大纲、占位素材、provider
 npm run test:dsh   工具层，在 DSH 自带的 Electron 运行时下用真实的 dsh-tools 校验 schema
 ```
 
