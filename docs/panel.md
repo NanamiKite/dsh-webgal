@@ -11,7 +11,7 @@
 | 诊断 | 按文件、行号列出错误和警告；点一条就跳到脚本对应行 | 来自 `.webgal-status.json`，每次写入后自动刷新 |
 | 章节 | 点章节打开脚本编辑；未写的章节标「未写」 | 没登记场景文件的章节首次保存时自动补进大纲 |
 | 人物 | 大纲里的人物、定位、立绘 | — |
-| 资源 | `background` / `figure` / `bgm` / `vocal` 四个投放区，拖文件或点选导入 | `/webgal asset`：文件原样写进 `game/<目录>/`，登记到 `assets_meta.json` |
+| 资源 | `background` / `figure` / `bgm` / `vocal` 四个投放区，拖文件新增；拖到已有卡片上同名替换 | `/webgal asset`：文件原样写进 `game/<目录>/`，登记到 `assets_meta.json`，来源标为 `upload` |
 
 ### 编辑大纲
 
@@ -19,19 +19,23 @@
 
 ### 写脚本
 
-点章节或诊断打开脚本编辑：`game/scene/<文件>.txt` 的原文放在等宽文本框里，`Ctrl+S`（macOS `Cmd+S`）保存。保存后：
-
-1. 文件写入并立即 lint，结果通知条给出错误 / 警告计数。
-2. 编辑区下方只列这个文件的诊断，点一条跳到对应行。
-3. 预览画面重新加载，改完就能玩到。
+点章节或诊断打开脚本编辑：`game/scene/<文件>.txt` 的原文放在等宽文本框里，`Ctrl+S`（macOS `Cmd+S`）保存。保存是非阻塞的：**先落盘，再返回 lint 诊断**——草稿允许带错，通知条只告诉你错误 / 警告计数，编辑区下方列出这个文件的诊断，点一条跳到对应行。唯一会拒绝保存的情况是下面的冲突。预览画面在保存后重新加载，改完就能玩到。
 
 还没有场景文件的章节打开时是一个两行注释模板，第一次保存顺手把 `scene` 字段写回大纲。有未保存修改时点返回会先确认。
+
+#### 不和 Agent 互相覆盖
+
+打开脚本时面板记下文件内容指纹（`src/hash.js`，UTF-8 字节的 FNV-1a + 长度），保存时作为 `expectedHash` 带上；Host 发现磁盘上的文件指纹变了——Agent 在你编辑期间写过它——就不写，返回 `CONFLICT:`。编辑区随即亮出横幅，给两个出口：**重新加载（丢弃我的修改）** 或 **仍然覆盖**。
+
+面板持续盯着状态快照里的 `sceneHashes`：文件被 Agent 改了而你没有未保存修改，编辑区静默换成新内容；你有未保存修改，才亮冲突横幅。大纲编辑同样带指纹（`storyHash`），Agent 改过 `story.json` 就拒绝整次保存，重新打开编辑器即可。
 
 ### 拖素材
 
 把文件拖到对应投放区（或点投放区选择文件）。浏览器先把文件上传给 DSH 拿一个回执，再把回执作为 `/webgal asset` 命令的附件交给 Host；Host 按原始字节、原扩展名写进 `game/background/`、`game/figure/`、`game/bgm/` 或 `game/vocal/`，`assets_meta.json` 里记 `source: "upload"`。
 
-接受的格式：图片 `.png .jpg .jpeg .webp`（PIXI 不认 SVG），音频 `.mp3 .ogg .wav`。文件名会被转成小写、下划线分隔，和 `webgal_asset` 一致。同名文件已存在时先问你，确认后才覆盖。
+投放区里每个已有素材是一张卡片，带来源标记（占位 / 上传）。**把文件拖到卡片上就是同名替换**：Host 用卡片的原路径落盘，`assets_meta.json` 的来源改成 `upload`，剧本里的引用一个字都不用改。替换要求扩展名一致（`.png` 换 `.png`），否则报错而不是悄悄改成另一个文件名。
+
+接受的格式：图片 `.png .jpg .jpeg .webp`（PIXI 不认 SVG），音频 `.mp3 .ogg .wav`。新增时文件名会被转成小写、下划线分隔，和 `webgal_asset` 一致；同名文件已存在时先问你，确认后才覆盖。
 
 ## 横屏与预览
 
@@ -57,12 +61,12 @@ WebGAL 是 16:9 横屏游戏，侧边栏是竖的。面板不拉伸画面：游�
 /webgal {"a":"<init|story|write|asset|preview>","dir":"<工程相对会话工作区的路径>",...}
 ```
 
-- `story`：`patch` 与 `webgal_story` 的 `patch` 同形。
-- `write`：`scene`、`content`，与 `webgal_write_scene` 同义。
-- `asset`：`kind`、可选 `name`、`overwrite`；文件来自附件。
+- `story`：`patch` 与 `webgal_story` 的 `patch` 同形；`expectedHash` 是打开编辑器时的大纲指纹。
+- `write`：`scene`、`content`，与 `webgal_write_scene` 同义，先落盘再 lint；`expectedHash` 是打开脚本时的指纹。
+- `asset`：`kind`、可选 `name`、`overwrite`；`replace` 给出已有素材路径时按原路径替换；文件来自附件。
 - `preview`：`action` 为 `start` / `stop` / `restart`，可选 `port`。
 
-命令声明了 `recordInput: false`，脚本正文不会重复进入会话日志；但每次保存都会像其他斜杠命令一样在对话里留下一张命令卡片，这是 DSH 对用户操作的审计记录。Host 返回的结果文本同时显示在面板通知条里。
+整段 JSON 放在命令的 `rawInput` 里。`dsh-commands` 的 `parseCommand` 只匹配「/名字」和其后的分隔符，其余字节原样交给 handler，不裁剪、不转义；wire 上 `line` 是普通字符串，走 WebSocket，单帧上限是 `ws` 默认的 100 MiB，所以多行、引号、反斜杠、 emoji 和几十万字符的脚本都不需要另外编码（`test/commands.test.js` 有一条 6000 行的往返用例）。命令声明了 `recordInput: false`，脚本正文不会重复进入会话日志；但每次保存都会像其他斜杠命令一样在对话里留下一张命令卡片，这是 DSH 对用户操作的审计记录。Host 返回的结果文本同时显示在面板通知条里。
 
 `/webgal` 也出现在输入框的 `/` 菜单里，可以手敲，例如 `/webgal {"a":"preview","dir":".","action":"start"}`。
 
