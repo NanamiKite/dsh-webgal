@@ -2,11 +2,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-/** 在临时目录构造一个 WebGAL 工程：键为相对路径（以 / 结尾表示目录），值为文件内容。测试结束后自动删除。 */
+/** 在临时目录构造一个 WebGAL 工程：键为相对路径（以 / 结尾表示目录），值为文件内容（undefined 表示不创建该文件）。测试结束后自动删除。 */
 export function makeProject(t, files = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'webgal-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const [rel, content] of Object.entries(files)) {
+    if (content === undefined) continue;
     const full = path.join(dir, rel);
     if (rel.endsWith('/')) mkdirSync(full, { recursive: true });
     else {

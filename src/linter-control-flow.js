@@ -54,6 +54,7 @@ export function checkControlFlow(parsed, sceneFiles) {
     }
   }
 
+  // 缺入口时所有剧本都不可达，孤立警告只是噪音；只报入口缺失（死链已在上面报告）。
   if (!sceneFiles.includes(START_SCENE)) {
     add(START_SCENE, 0, 'error', 'START_SCENE_MISSING', `game/scene/${START_SCENE} is missing; WebGAL always starts there.`);
     return diagnostics;
