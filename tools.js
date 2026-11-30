@@ -5,6 +5,7 @@ import { lintScene } from './src/linter.js';
 import { initProject } from './src/project.js';
 import { DEFAULT_PORT } from './src/preview-server.js';
 import { writeScene } from './src/scene-writer.js';
+import { refreshStatus } from './src/status.js';
 import { STORY_FILE, readStory, renderStory, writeStory } from './src/story.js';
 import { MOOD_NAMES } from './src/placeholder.js';
 
@@ -126,6 +127,12 @@ function tool({ name, description, parameters, output, execute, concurrencySafe 
 export function createTools({ ctx, config, preview, assets }) {
   const sessionCwd = exec => (exec.agent ? ctx.workingDirectory.ensure(exec.agent, exec.signal) : process.cwd());
   const projectRoot = async (dir, exec) => path.resolve(await sessionCwd(exec), dir);
+  /** 工具改完工程后刷新面板快照；非工程目录静默跳过。 */
+  const withStatus = async (root, extra, run) => {
+    const result = await run();
+    refreshStatus(root, typeof extra === 'function' ? extra(result) : extra);
+    return result;
+  };
 
   return [
     tool({
@@ -155,8 +162,10 @@ export function createTools({ ctx, config, preview, assets }) {
       },
       async execute(args, exec) {
         const root = await projectRoot(args.project_dir, exec);
-        const { created, runtimeTemplate } = initProject(root, { title: args.title, runtimeTemplate: config.runtimeTemplate || undefined });
-        return { project_dir: root, created, runtime_template: runtimeTemplate };
+        return withStatus(root, {}, () => {
+          const { created, runtimeTemplate } = initProject(root, { title: args.title, runtimeTemplate: config.runtimeTemplate || undefined });
+          return { project_dir: root, created, runtime_template: runtimeTemplate };
+        });
       },
     }),
 
@@ -222,8 +231,11 @@ export function createTools({ ctx, config, preview, assets }) {
         render: (_args, value) => [{ type: 'text', text: `${value.created ? 'Created' : 'Overwrote'} game/scene/${value.scene_file}\n${renderLint(value.lint)}` }],
       },
       async execute(args, exec) {
-        const { sceneFile, created, lint } = writeScene(await projectRoot(args.project_dir, exec), args.scene_file, args.content);
-        return { scene_file: sceneFile, created, lint: lintValue(lint) };
+        const root = await projectRoot(args.project_dir, exec);
+        return withStatus(root, {}, () => {
+          const { sceneFile, created, lint } = writeScene(root, args.scene_file, args.content);
+          return { scene_file: sceneFile, created, lint: lintValue(lint) };
+        });
       },
     }),
 
@@ -246,9 +258,12 @@ export function createTools({ ctx, config, preview, assets }) {
       },
       async execute(args, exec) {
         const root = await projectRoot(args.project_dir, exec);
-        if (args.action === 'stop') return preview.stop(root);
-        if (args.action === 'status') return preview.status(root);
-        return preview.start(root, args.port ?? DEFAULT_PORT);
+        const result = args.action === 'stop' ? await preview.stop(root)
+          : args.action === 'status' ? preview.status(root)
+          : await preview.start(root, args.port ?? DEFAULT_PORT);
+        // 把预览地址带进快照，面板据此显示「打开预览」
+        refreshStatus(root, { preview: result.running ? result.url : null });
+        return result;
       },
     }),
 
@@ -324,7 +339,8 @@ export function createTools({ ctx, config, preview, assets }) {
       },
       async execute(args, exec) {
         const root = await projectRoot(args.project_dir, exec);
-        const { path: rel, kind, provider, created, meta } = await assets.create(root, args);
+        const result = await withStatus(root, {}, () => assets.create(root, args));
+        const { path: rel, kind, provider, created, meta } = result;
         return { path: rel, kind, provider, created, ...(meta ? { meta } : {}), providers: assets.describe() };
       },
     }),
