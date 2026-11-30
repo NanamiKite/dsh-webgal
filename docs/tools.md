@@ -1,21 +1,22 @@
 # 工具（Tools）
 
-插件向 Agent 注册七个工具。每个工具的参数校验、路径解析和输出渲染在 `tools.js`，核心逻辑是 `src/` 里的纯函数。
+插件向 Agent 注册八个工具。每个工具的参数校验、路径解析和输出渲染在 `tools.js`，核心逻辑是 `src/` 里的纯函数。
 
 相对 `project_dir` 基于 Session 工作目录解析，绝对路径原样使用。
 
 ## 推荐工作流
 
 ```
-webgal_init            建工程
-webgal_story write     定大纲：人物、章节、分支
-webgal_write_scene     逐章写剧本；每次写入自动 lint
-webgal_asset           按 lint 的 ASSET_NOT_FOUND 提示补齐素材
-webgal_lint_scene      全工程复查，直到零诊断
-webgal_preview         启动本地预览，在浏览器试玩
+webgal_init                建工程
+webgal_runtime_install     一次性：安装 WebGAL 引擎（list 可查看已装版本）
+webgal_story write         定大纲：人物、章节、分支
+webgal_write_scene         逐章写剧本；每次写入自动 lint
+webgal_asset               按 lint 的 ASSET_NOT_FOUND 提示补齐素材
+webgal_lint_scene          全工程复查，直到零诊断
+webgal_preview             启动本地预览，在浏览器试玩真实游戏
 ```
 
-跨会话继续时先 `webgal_story read`，再写下一章。
+跨会话继续时先 `webgal_story read`，再写下一章。右侧边栏的「WebGAL 工程」面板会随每次工具调用自动刷新。
 
 ## webgal_init
 
@@ -94,7 +95,22 @@ webgal_preview(project_dir, action, port?)
 - 目录请求默认取 `index.html`；越界路径、解码失败和不存在的文件都返回 404。
 - 插件卸载时停止全部预览服务。
 
-要预览完整的游戏画面，工程根目录需要有预编译的 WebGAL 运行时（`index.html` 及资源），通过[安装与配置](installation.md)的 `runtimeTemplate` 挂载。
+装了运行时（见下面的 `webgal_runtime_install`）后，浏览器打开预览地址看到的就是真正的游戏画面：引擎文件来自已安装的运行时，`game/` 来自工程，工程目录本身不会被塞进引擎文件。没装运行时时只能直接访问 `game/` 下的文件。
+
+## webgal_runtime_install
+
+```
+webgal_runtime_install(action, zip_path?, version?)
+```
+
+安装官方预编译的 WebGAL 引擎包，供 `webgal_preview` 合并托管。
+
+| action | 行为 |
+|---|---|
+| `install` | 解压 `WebGAL-<version>-web.zip` 到插件的 `runtimeDir`（缺省 `~/.dsh/webgal-runtime`），版本号从文件名解析；已装过的版本不重复解压 |
+| `list` | 列出已安装的版本 |
+
+zip 来自 [WebGAL 官方 Releases](https://github.com/OpenWebGAL/WebGAL/releases)，每个版本都附带 `WebGAL-<version>-web.zip`。相对 `zip_path` 基于会话工作目录解析。安装一次即可，所有工程共用。
 
 ## webgal_story
 

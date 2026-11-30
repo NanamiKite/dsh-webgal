@@ -4,7 +4,8 @@
 
 ```
 index.js              插件入口：apply() 注册工具，卸载时停止预览服务
-tools.js              七个 ToolDefinition：参数校验、工作目录解析、输出渲染
+client.js             浏览器半侧：右侧边栏「WebGAL 工程」页签（手写 loader-factory，无构建）
+tools.js              八个 ToolDefinition：参数校验、工作目录解析、输出渲染
 src/
   args.js             工具参数校验（DSH 支持的 JSON Schema 子集）
   parser.js           WebGAL 脚本 → 语句列表
@@ -15,7 +16,9 @@ src/
   linter.js           lintScene：编排三层，单文件 / 全量模式
   project.js          webgal_init 的工程初始化
   scene-writer.js     webgal_write_scene 的写入与自动 lint
-  preview-server.js   node:http 静态服务与按工程的管理器
+  preview-server.js   node:http 静态服务；可把运行时目录与工程目录合并托管
+  runtime.js          零依赖 zip 读取；安装 / 列出 / 解析 WebGAL 运行时版本
+  status.js           面板快照 .webgal-status.json：每个会改动工程的工具执行后刷新
   story.js            game/story.json 的校验、读写与渲染
   placeholder.js      零依赖位图编码（PNG / WAV）与占位素材生成
   asset-provider.js   provider 注册表：生成 → 写入 game/ → 更新 assets_meta.json
@@ -24,6 +27,14 @@ docs/                 按功能划分的文档
 ```
 
 `src/` 不依赖 DSH，可以单独测试。
+
+## 浏览器半侧
+
+`client.js` 走 DSH 的 loader-factory 协议：`window.__ModuleLoader__.load({ id: 包名, factory(require) })`，`require('react')` 由浏览器模块表提供。它只做两件事——`ctx.sidebarRightTabs.register` 声明页签类型，`ctx.slots.register({ name: 'sidebar.right.pane.tab', key: id })` 挂页面——数据全靠 `ctx.remote.workspaceFiles` 读 Host 写的 `.webgal-status.json`，不在浏览器侧重复任何校验逻辑。
+
+没有构建步骤，改 `client.js` 后 toggle 插件即可。`test/client.test.js` 用 devDependency 的 React 模拟 loader 环境验证注册和渲染，但**不能替代真实浏览器渲染**——主题、布局、slot 注入的实际表现要在 DSH 页面里看。
+
+主题只用宿主 `design-platform.css` 里实际存在的 `--dsw-alias-*` token；加新 token 前先在那个文件里确认名字存在。
 
 ## 素材 provider
 
@@ -45,9 +56,11 @@ docs/                 按功能划分的文档
 ## 测试
 
 ```
-npm test           纯逻辑：参数校验、解析器、扫描器、三层 lint、初始化、写入、预览、大纲、占位素材、provider
-npm run test:dsh   工具层，在 DSH 自带的 Electron 运行时下用真实的 dsh-tools 校验 schema
+npm test           纯逻辑：参数校验、解析器、扫描器、三层 lint、初始化、写入、预览、运行时安装、快照、面板注册（Node 可跑）
+npm run test:dsh   工具层，在 DSH 自带的 Electron 运行时下用真实的 dsh-tools 校验 schema；需要 DSH_INSTALL_DIR 和 DSH_NODE_EXECUTABLE
 ```
+
+`react` / `react-dom` 是 devDependencies，只给 `test/client.test.js` 模拟浏览器 loader 环境用，运行时零依赖（浏览器侧的 React 来自 DSH 模块表）。
 
 `test:dsh` 需要 `DSH_INSTALL_DIR` 和 `DSH_NODE_EXECUTABLE`，DSH 会话内的 shell 自带这两个变量。它通过 `test/dsh-hooks.mjs` 把 `@deepseek-ai/*` 的解析起点改到 DSH 安装目录，从 `app.asar` 里加载真实的 `assertSupportedJsonSchema` 和 `validateJsonSchemaValue`，用来确认工具的 schema 能被 registry 接受，且本地参数校验与 DSH 的判定一致。
 
