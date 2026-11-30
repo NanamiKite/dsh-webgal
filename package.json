@@ -4,8 +4,17 @@
   "private": true,
   "type": "module",
   "description": "WebGAL visual novel toolchain for DeepSeek Harness agents: project init, deterministic three-layer script lint, asset listing, and local preview.",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": ["index.js", "tools.js", "src", "cordis.patch.yml", "locale/*.json", "icon.svg", "README.md"],
   "scripts": {
     "test": "node --test --test-isolation=none test/parser.test.js test/asset-scanner.test.js test/linter-syntax.test.js test/linter-assets.test.js test/linter-control-flow.test.js test/linter.test.js test/project.test.js test/scene-writer.test.js test/preview-server.test.js",
     "test:dsh": "powershell -NoProfile -ExecutionPolicy Bypass -File test/dsh-tests.ps1"
+  },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" }
   }
 }

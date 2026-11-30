@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "WebGAL toolchain",
+    "description": "Gives the agent five local, dependency-free tools for making WebGAL visual novels: webgal_init scaffolds a project (game/config.txt, game/scene/start.txt and the background, figure, bgm and vocal folders), webgal_list_assets lists the files that really exist under game/ (with assets_meta.json entries as meta), webgal_lint_scene runs deterministic syntax, asset-reference and control-flow checks with file-and-line diagnostics, webgal_write_scene writes a scene and lints it in one call, and webgal_preview serves the project at a 127.0.0.1 URL in the browser. Everything runs on the local filesystem; no model calls or network services are used for checking. Relative project paths resolve against the session working directory. Optional plugin config runtimeTemplate points at a prebuilt WebGAL runtime directory that webgal_init copies into new projects so preview has an index.html; without it only the game/ folder is created. The tools run in-process outside the workspace sandbox, and the preview server is reachable only from this machine. Turning the plugin off removes the five tools and stops running preview servers."
+  }
+}
