@@ -1,58 +1,43 @@
-# @local/dsh-webgal
+# dsh-webgal
 
-A DeepSeek Harness (DSH) Host-only bundle that gives the agent a **local, dependency-free WebGAL toolchain**:
-the agent writes the script, the plugin keeps resources honest, syntax clean and branches linked, and serves a one-click preview.
+给 DeepSeek Harness（DSH）Agent 用的 WebGAL 视觉小说工具链插件。Agent 写剧本，插件用确定性的静态检查管住资源幻觉、语法错误和分支死链，并在本机起一个预览服务。
 
-All checks are deterministic pure functions over the project's files. No model calls, no network services, no build step.
+纯本地、零第三方依赖：所有检查都是只读文件的纯函数，不调用模型，不访问网络。
 
-## Tools
+## 快速开始
 
-| Tool | What it does |
+1. 在 DSH 的 **Plugins** 页选择 **Add plugin**，填本仓库目录。
+2. 新开一个会话，让 Agent 用 `webgal_init` 建工程，用 `webgal_write_scene` 写剧本。
+3. 每次写入都会返回带文件和行号的诊断；`webgal_lint_scene` 可以对整个工程复查。
+4. `webgal_preview` 启动本地静态服务，返回 `http://127.0.0.1:<port>/`。
+
+要让预览显示完整游戏画面，需要一份预编译的 WebGAL 运行时；见[安装与配置](docs/installation.md)。
+
+## 工具
+
+| 工具 | 用途 |
 |---|---|
-| `webgal_init(project_dir, title?)` | Creates the standard layout: `game/config.txt`, `game/scene/start.txt`, `game/background/`, `game/figure/`, `game/bgm/`, `game/vocal/`. Idempotent — existing files are never overwritten. If `runtimeTemplate` is configured, its prebuilt WebGAL shell is copied into the project root. |
-| `webgal_list_assets(project_dir)` | Lists every file that really exists under `game/*`, grouped by directory. Entries of an optional root `assets_meta.json` (`{ "<dir>/<path>": { ...meta } }`) are attached as `meta`. |
-| `webgal_lint_scene(project_dir, scene_file?)` | Three-layer static check with `file:line` diagnostics; one scene or all of them. |
-| `webgal_write_scene(project_dir, scene_file, content)` | Writes `game/scene/<scene_file>` and lints it in the same call, returning `created | overwritten` plus the diagnostics. |
-| `webgal_preview(project_dir, action, port?)` | `start` / `stop` / `status` of an in-process static server bound to `127.0.0.1` (default port 8089, `0` picks a free port). |
+| `webgal_init` | 建 `game/config.txt`、`game/scene/start.txt` 和 `background` / `figure` / `bgm` / `vocal` 目录，幂等 |
+| `webgal_list_assets` | 列出 `game/` 下真实存在的文件，合并 `assets_meta.json` |
+| `webgal_lint_scene` | 三层静态检查：语法、资源引用、控制流 |
+| `webgal_write_scene` | 写入场景并立即 lint |
+| `webgal_preview` | `start` / `stop` / `status` 本地预览服务 |
 
-Relative `project_dir` paths resolve against the session working directory.
+参数与返回值见 [docs/tools.md](docs/tools.md)。
 
-## Lint rules
+## 文档
 
-Diagnostics are `{ file, line, severity, code, message }`, sorted by file then line.
+- [工具参考](docs/tools.md)：五个工具的参数、返回值和路径解析规则
+- [Lint 规则](docs/lint-rules.md)：全部诊断代码、触发条件和资源目录映射
+- [安装与配置](docs/installation.md)：安装、更新代码、`runtimeTemplate`
+- [开发](docs/development.md)：目录结构、测试命令、设计约束、语法依据
 
-| Layer | Code | Severity | Meaning |
-|---|---|---|---|
-| Syntax | `MARKDOWN_FENCE` `MARKDOWN_HEADING` `HTML_COMMENT` `C_STYLE_COMMENT` | error | Markdown / code-fence residue from generated text |
-| Syntax | `MARKDOWN_LIST` | warning | `* item` or `- item` lines, which the engine shows as dialogue or swallows as a continuation |
-| Syntax | `COMMAND_MISSING_COLON` `COMMAND_SPACE_BEFORE_COLON` | error | `changeBg bg.png;` — the engine shows it as dialogue |
-| Syntax | `COMMAND_CASE` `COMMAND_TYPO` | warning | `ChangeBg:` / `changeFigre:` are treated as speaker names |
-| Syntax | `INVALID_ARGUMENT` | warning | Unknown `changeFigure` `-flag` (lenient on purpose for newer engines) |
-| Syntax | `LABEL_EMPTY` `DUPLICATE_LABEL` `CHOOSE_SYNTAX` `SCENE_TARGET_EMPTY` | error | Malformed `label` / `jumpLabel` / `choose` / `changeScene` |
-| Syntax | `SCENE_EXT_REQUIRED` | warning | `changeScene` target without `.txt`; the target is still checked as `<name>.txt` |
-| Assets | `ASSET_NOT_FOUND` | error | `changeBg` → `background`, `changeFigure`/`changeFigureDiff`/`miniAvatar`/`unlockCg` → `figure`, `bgm`/`unlockBgm` → `bgm`, `playEffect` → `vocal`, dialogue `-voice.ogg` → `vocal`, `character` → `figure/<name>/figure.json`. Exact path match; a case mismatch names the real file. |
-| Control flow | `SCENE_NOT_FOUND` `LABEL_NOT_FOUND` | error | Dead `changeScene` / `callScene` / `choose` / `jumpLabel` targets |
-| Control flow | `SCENE_CASE_MISMATCH` | warning | Scene target differs only by case from the file on disk |
-| Control flow | `START_SCENE_MISSING` | error | No `game/scene/start.txt` |
-| Control flow | `ORPHAN_SCENE` | warning | Not reachable from `start.txt` through scene jumps |
+## 已知限制
 
-Single-file linting still analyses the whole project (reachability), but only reports the requested file.
+- 预览服务只托管静态文件；没有运行时模板时只能直接访问 `game/` 下的文件。
+- 工具在 DSH Host 进程内运行，不受 Session 文件沙箱限制；预览服务只监听 `127.0.0.1`。
+- 指令集合按 WebGAL 官方文档整理；引擎新增指令或参数时需要同步 `src/parser.js` 和 `src/linter-syntax.js`。
 
-## Configuration
+## License
 
-Plugin config in the bundle row (`cordis.patch.yml`):
-
-| Field | Default | Meaning |
-|---|---|---|
-| `runtimeTemplate` | `""` | Directory of a prebuilt WebGAL runtime (`index.html` + assets). `webgal_init` copies it into new projects so `webgal_preview` has something to serve. |
-
-## Development
-
-```
-npm test        # pure logic: parser, scanner, three lint layers, init, writer, preview (node:test, no deps)
-npm run test:dsh  # tool layer under the real DSH runtime (defineTool + schema validation); needs DSH_INSTALL_DIR and DSH_NODE_EXECUTABLE
-```
-
-Install into the running profile with `plugin_manager` → `install_bundle` and the absolute path of this directory, or **Plugins › Add plugin** in the Web GUI.
-
-Layout: `index.js` is the plugin entry, `tools.js` the five `defineTool` adapters, `src/` the pure functions, `test/` the suites.
+MIT

@@ -9,7 +9,7 @@
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
-  "files": ["index.js", "tools.js", "src", "cordis.patch.yml", "locale/*.json", "icon.svg", "README.md"],
+  "files": ["index.js", "tools.js", "src", "cordis.patch.yml", "locale/*.json", "icon.svg", "README.md", "LICENSE", "docs"],
   "scripts": {
     "test": "node --test --test-isolation=none test/args.test.js test/parser.test.js test/asset-scanner.test.js test/linter-syntax.test.js test/linter-assets.test.js test/linter-control-flow.test.js test/linter.test.js test/project.test.js test/scene-writer.test.js test/preview-server.test.js",
     "test:dsh": "powershell -NoProfile -ExecutionPolicy Bypass -File test/dsh-tests.ps1"
