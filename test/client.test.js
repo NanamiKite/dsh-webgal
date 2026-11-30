@@ -152,10 +152,15 @@ function renderLoaded(status, overrides) {
 
 test('static review guards: theme tokens exist, two-column grid only in the wide branch, write channel shapes', () => {
   const src = readFileSync(SOURCE, 'utf8');
-  // 只用宿主 design-platform.css 里真实存在的 token（已逐一核实），不再有 danger/warning/accent 等不存在的名字
+  // 只用宿主 design-platform.css / Theme inspect 里真实存在的 token（已逐一核实），不再有 danger/warning/accent 等不存在的名字
   const used = [...new Set([...src.matchAll(/var\((--dsw-alias-[a-z0-9-]+)\)/g)].map((m) => m[1]))];
-  for (const token of used) assert.ok(/--dsw-alias-(state-error-primary|state-warn-label|button-primary-fill|button-primary-hover|label-on-color|border-l1|label-secondary|label-tertiary|interactive-bg-hover)$/.test(token), `unexpected token ${token}`);
+  for (const token of used) assert.ok(/--dsw-alias-(state-error-primary|state-warn-label|state-warn-primary|button-primary-fill|button-primary-hover|label-on-color|label-primary|bg-layer-1|border-l2|label-secondary|label-tertiary|interactive-bg-hover)$/.test(token), `unexpected token ${token}`);
   assert.ok(!/--dsw-alias-color-/.test(src), 'no made-up --dsw-alias-color-* names');
+  // 对比度：输入框与次级按钮用 layer-1 填充和 border-l2，不再透明贴底
+  assert.match(src, /field: \{.*background: T\.layer1/);
+  assert.match(src, /textarea: \{.*background: T\.layer1/);
+  assert.match(src, /const fill = primary \? T\.primaryFill : T\.layer1/);
+  assert.equal(src.split('\n').filter((l) => l.includes('T.label3')).length, 1, 'tertiary label only on the footer timestamp');
   // 单列是默认布局；唯一的 grid 出现在“宽容器且在概览”的分支里
   const grids = src.split('\n').filter((line) => /gridTemplateColumns/.test(line));
   assert.equal(grids.length, 1);
