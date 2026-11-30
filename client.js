@@ -98,14 +98,19 @@ window.__ModuleLoader__.load({
     const strings = (locale) => (zh(locale) ? STRINGS.zh : STRINGS.en);
     const slug = (text) => String(text ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '').slice(0, 64) || 'chapter';
 
-    // 主题 token：全部来自宿主 design-platform.css 的 --dsw-alias-* 层。
+    // 主题 token：全部来自宿主 design-platform.css 的 --dsw-alias-* 层（Theme inspect 可查）。
+    // 对比度取舍：正文继承宿主颜色；输入框和次级按钮用 bg-layer-1 填充 + border-l2，和面板底色拉开；
+    // 说明文字用 label-secondary，只有页脚时间戳用 label-tertiary。
     const T = {
       error: 'var(--dsw-alias-state-error-primary)',
       warn: 'var(--dsw-alias-state-warn-label)',
+      warnStrong: 'var(--dsw-alias-state-warn-primary)',
       primaryFill: 'var(--dsw-alias-button-primary-fill)',
       primaryHover: 'var(--dsw-alias-button-primary-hover)',
       onColor: 'var(--dsw-alias-label-on-color)',
-      border: 'var(--dsw-alias-border-l1)',
+      layer1: 'var(--dsw-alias-bg-layer-1)',
+      border: 'var(--dsw-alias-border-l2)',
+      label1: 'var(--dsw-alias-label-primary)',
       label2: 'var(--dsw-alias-label-secondary)',
       label3: 'var(--dsw-alias-label-tertiary)',
       hover: 'var(--dsw-alias-interactive-bg-hover)',
@@ -202,26 +207,27 @@ window.__ModuleLoader__.load({
     }
 
     const style = {
-      h4: { margin: 0, fontSize: 12, color: T.label3, fontWeight: 600, letterSpacing: 0.02, textTransform: 'uppercase' },
+      h4: { margin: 0, fontSize: 12, color: T.label2, fontWeight: 600, letterSpacing: 0.02, textTransform: 'uppercase' },
       ul: { margin: 0, padding: '0 0 0 16px' },
       code: { fontSize: 11, color: T.label2, overflowWrap: 'anywhere' },
       muted: { color: T.label2 },
       section: { marginBottom: 16, minWidth: 0 },
       row: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 },
-      field: { flex: 1, minWidth: 0, padding: '4px 8px', borderRadius: 6, border: `1px solid ${T.border}`, background: 'transparent', color: 'inherit', font: 'inherit', fontSize: 12 },
-      textarea: { width: '100%', boxSizing: 'border-box', padding: 8, borderRadius: 6, border: `1px solid ${T.border}`, background: 'transparent', color: 'inherit', font: 'inherit', fontSize: 12, lineHeight: 1.5, resize: 'vertical' },
-      label: { fontSize: 11, color: T.label3, marginBottom: 2 },
+      field: { flex: 1, minWidth: 0, padding: '4px 8px', borderRadius: 6, border: `1px solid ${T.border}`, background: T.layer1, color: T.label1, font: 'inherit', fontSize: 12 },
+      textarea: { width: '100%', boxSizing: 'border-box', padding: 8, borderRadius: 6, border: `1px solid ${T.border}`, background: T.layer1, color: T.label1, font: 'inherit', fontSize: 12, lineHeight: 1.5, resize: 'vertical' },
+      label: { fontSize: 11, color: T.label2, marginBottom: 2 },
     };
 
     function Button({ primary, onClick, disabled, title, children }) {
-      const fill = primary ? T.primaryFill : 'transparent';
+      const fill = primary ? T.primaryFill : T.layer1;
+      const hoverFill = primary ? T.primaryHover : T.hover;
       return React.createElement('button', {
         type: 'button', title, disabled, onClick,
         style: {
           padding: '5px 10px', borderRadius: 8, fontSize: 12, cursor: disabled ? 'default' : 'pointer', border: primary ? 'none' : `1px solid ${T.border}`,
-          background: fill, color: primary ? T.onColor : 'inherit', opacity: disabled ? 0.6 : 1, whiteSpace: 'nowrap',
+          background: fill, color: primary ? T.onColor : T.label1, opacity: disabled ? 0.6 : 1, whiteSpace: 'nowrap',
         },
-        onMouseEnter: (e) => { if (!disabled) e.currentTarget.style.background = primary ? T.primaryHover : T.hover; },
+        onMouseEnter: (e) => { if (!disabled) e.currentTarget.style.background = hoverFill; },
         onMouseLeave: (e) => { e.currentTarget.style.background = fill; },
       }, children);
     }
@@ -320,22 +326,22 @@ window.__ModuleLoader__.load({
         React.createElement('input', { ref: inputRef, type: 'file', multiple: true, accept, disabled: busy, style: { display: 'none' },
           onChange: (e) => { if (e.target.files.length) onImport(kind, e.target.files); e.target.value = ''; } }),
         React.createElement('div', { style: style.row }, React.createElement('strong', null, kind), React.createElement('span', { style: style.muted }, `· ${files.length}`)),
-        React.createElement('div', { style: { color: T.label3, marginTop: 2 } }, over ? t.dropActive : t.dropHint),
+        React.createElement('div', { style: { color: T.label2, marginTop: 2 } }, over ? t.dropActive : t.dropHint),
         files.map((file) => React.createElement(AssetCard, { key: file, rel: `${kind}/${file}`, source: sources[`${kind}/${file}`], t, disabled: busy, onReplace: (rel, list) => onImport(kind, list, rel) })));
     }
 
     /** 已有素材卡片：显示来源；接收拖放做同名替换。 */
     function AssetCard({ rel, source, t, disabled, onReplace }) {
       const [over, setOver] = useState(false);
-      const badge = (text, color) => React.createElement('span', { style: { fontSize: 10, color, border: `1px solid ${T.border}`, borderRadius: 4, padding: '0 4px', flex: 'none' } }, text);
+      const badge = (text, color) => React.createElement('span', { style: { fontSize: 11, color, border: `1px solid ${color}`, borderRadius: 4, padding: '0 5px', flex: 'none', fontWeight: 600 } }, text);
       return React.createElement('div', { role: 'button', tabIndex: 0, title: `${t.replaceHint}: ${rel}`, 'aria-label': rel,
         onDragOver: (e) => { e.preventDefault(); e.stopPropagation(); if (!disabled) setOver(true); }, onDragLeave: () => setOver(false),
         onDrop: (e) => { e.preventDefault(); e.stopPropagation(); setOver(false); if (e.dataTransfer.files.length) onReplace(rel, e.dataTransfer.files); },
         onClick: (e) => e.stopPropagation(),
-        style: { ...style.row, marginTop: 4, padding: '4px 6px', borderRadius: 6, border: `1px dashed ${over ? T.primaryFill : T.border}`, background: over ? T.hover : 'transparent', cursor: 'pointer', opacity: disabled ? 0.6 : 1 } },
-        React.createElement('code', { style: { ...style.code, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, rel.replace(/^[^/]+\//, '')),
-        source === 'placeholder' && badge(t.placeholder, T.warn),
-        source === 'upload' && badge(t.uploaded, T.label3));
+        style: { ...style.row, marginTop: 4, padding: '4px 6px', borderRadius: 6, border: `1px dashed ${over ? T.primaryFill : T.border}`, background: over ? T.hover : T.layer1, cursor: 'pointer', opacity: disabled ? 0.6 : 1 } },
+        React.createElement('code', { style: { ...style.code, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: T.label1 } }, rel.replace(/^[^/]+\//, '')),
+        source === 'placeholder' && badge(t.placeholder, T.warnStrong),
+        source === 'upload' && badge(t.uploaded, T.label2));
     }
 
     /** 大纲编辑：整个 story 作为一次 patch 提交（数组整体替换，与 webgal_story 的语义一致）。 */
@@ -443,7 +449,7 @@ window.__ModuleLoader__.load({
           style: { ...style.textarea, minHeight: 360, fontFamily: 'ui-monospace, Consolas, monospace', fontSize: 12, lineHeight: '20px' },
           value: target.content, onChange: (e) => setTarget((cur) => ({ ...cur, content: e.target.value })),
           onKeyDown: (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (isDirty && !busy) onSave(false); } } }),
-        React.createElement('div', { style: { fontSize: 11, color: T.label3, margin: '4px 0 8px' } }, t.saveHint),
+        React.createElement('div', { style: { fontSize: 11, color: T.label2, margin: '4px 0 8px' } }, t.saveHint),
         React.createElement(Section, { title: `${t.diagnostics} · ${target.scene}` },
           mine.length === 0 ? React.createElement('span', { style: style.muted }, t.clean)
             : mine.map((d, i) => React.createElement(Diagnostic, { key: i, d, t, onOpen: (diag) => {
@@ -620,8 +626,8 @@ window.__ModuleLoader__.load({
           React.createElement('div', { style: { flex: 1, minWidth: 0 } },
             React.createElement('strong', { style: { fontSize: 14, display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, s.title),
             React.createElement('code', { style: { ...style.code, display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, dir)),
-          busy ? React.createElement('span', { style: { fontSize: 11, color: T.label3 } }, t.busy)
-            : updating && React.createElement('span', { style: { fontSize: 11, color: T.label3 } }, t.updating),
+          busy ? React.createElement('span', { style: { fontSize: 11, color: T.label2 } }, t.busy)
+            : updating && React.createElement('span', { style: { fontSize: 11, color: T.label2 } }, t.updating),
           errors > 0 && React.createElement('span', { role: 'alert', style: { fontSize: 12, color: T.error, fontWeight: 600 } }, `${errors} ${t.needsFix}`),
           React.createElement(IconButton, { label: t.refresh, onClick: () => load(true) }, ICONS.refresh));
 
@@ -637,7 +643,7 @@ window.__ModuleLoader__.load({
                 style: { color: 'inherit', display: 'inline-flex', width: 28, height: 28, alignItems: 'center', justifyContent: 'center', borderRadius: 6, flex: 'none' },
                 onMouseEnter: (e) => { e.currentTarget.style.background = T.hover; }, onMouseLeave: (e) => { e.currentTarget.style.background = 'transparent'; } }, ICONS.external)) },
             React.createElement(GameFrame, { url: s.preview, reloadKey: frameKey }),
-            width > 0 && width < 720 && !tabInfo?.panel?.isFloating && React.createElement('p', { style: { margin: '6px 0 0', fontSize: 11, color: T.label3 } }, t.narrowHint))
+            width > 0 && width < 720 && !tabInfo?.panel?.isFloating && React.createElement('p', { style: { margin: '6px 0 0', fontSize: 11, color: T.label2 } }, t.narrowHint))
           : React.createElement('p', { style: { margin: '0 0 16px', ...style.row } },
               React.createElement(Button, { primary: true, disabled: busy, onClick: () => guarded(async () => { setNotice({ kind: 'ok', text: await bridge.run({ a: 'preview', dir, action: 'start' }) }); setFrameKey((k) => k + 1); }) }, t.startPreview),
               React.createElement('span', { style: { fontSize: 12, color: T.label2 } }, t.noPreview));
@@ -646,7 +652,7 @@ window.__ModuleLoader__.load({
           diagnostics.length === 0 ? React.createElement('span', { style: style.muted }, t.clean)
             : React.createElement('div', null,
               diagnostics.slice(0, MAX_SHOWN_DIAGNOSTICS).map((d, i) => React.createElement(Diagnostic, { key: i, d, t, onOpen: (diag) => openScript(diag.file, { jumpLine: diag.line }) })),
-              hidden > 0 && React.createElement('div', { style: { fontSize: 12, color: T.label3, padding: '6px 0' } }, t.more(hidden))));
+              hidden > 0 && React.createElement('div', { style: { fontSize: 12, color: T.label2, padding: '6px 0' } }, t.more(hidden))));
 
         const chapterButton = (label, scene, onClick) => React.createElement('button', { type: 'button', title: t.openScene(scene), onClick,
           style: { flex: 1, minWidth: 0, textAlign: 'left', padding: 0, border: 'none', background: 'transparent', color: 'inherit', font: 'inherit', cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, label);
@@ -661,7 +667,7 @@ window.__ModuleLoader__.load({
                     chapterButton(React.createElement(React.Fragment, null, React.createElement('strong', null, ch.title || ch.id), ' ', React.createElement('code', { style: style.code }, scene)), scene, () => openChapter(ch)),
                     !sceneSet.has(scene) && React.createElement('span', { style: { fontSize: 11, color: T.warn } }, t.unwritten)),
                   ch.summary && React.createElement('div', { style: { color: T.label2, fontSize: 12, marginTop: 2 } }, ch.summary),
-                  (ch.branches ?? []).length > 0 && React.createElement('div', { style: { fontSize: 11, color: T.label3, marginTop: 2 } },
+                  (ch.branches ?? []).length > 0 && React.createElement('div', { style: { fontSize: 11, color: T.label2, marginTop: 2 } },
                     `${t.branch}: ${ch.branches.map((b) => `${b.label ?? b.to}→${b.to}`).join(', ')}`));
               }))),
           React.createElement(Section, { title: `${t.characters} · ${characters.length}` },
