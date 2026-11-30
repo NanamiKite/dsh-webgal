@@ -33,11 +33,11 @@ test('existing references, nested paths, none and empty content produce no diagn
   assert.deepEqual(diags, []);
 });
 
-test('a missing asset is an error on the exact line, with available files as a hint', () => {
+test('a missing asset is an error on the exact line, with available files as a hint and a webgal_asset pointer', () => {
   const diags = lint('WebGAL:hi;\nchangeBg:classroom.jpg;\nbgm:ghost.mp3;');
   assert.deepEqual(codes(diags), [[2, 'error', 'ASSET_NOT_FOUND'], [3, 'error', 'ASSET_NOT_FOUND']]);
-  assert.match(diags[0].message, /game\/background\/classroom\.jpg.*Available in game\/background\/: bg\/room\.jpg, Title\.png/);
-  assert.match(diags[1].message, /game\/bgm\/ghost\.mp3/);
+  assert.match(diags[0].message, /game\/background\/classroom\.jpg.*Available in game\/background\/: bg\/room\.jpg, Title\.png.*Generate it with webgal_asset \(kind "background"\)/);
+  assert.match(diags[1].message, /game\/bgm\/ghost\.mp3.*\(kind "bgm"\)/);
 });
 
 test('a case mismatch is still an error but names the real file', () => {

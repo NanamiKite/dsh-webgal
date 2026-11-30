@@ -16,6 +16,10 @@ const AUDIO_EXT = /\.(ogg|mp3|wav|m4a|flac|opus)$/i;
 /** 诊断里最多列出的可用文件数，避免大目录撑爆输出。 */
 const MAX_SUGGESTIONS = 8;
 
+/** webgal_asset 能生成的资源目录 → kind；缺失时在诊断里提示 Agent 直接补齐。 */
+const GENERATABLE = { background: 'background', figure: 'figure', bgm: 'bgm', vocal: 'vocal' };
+const canGenerate = dir => dir in GENERATABLE;
+
 /** 去掉查询串（如 ?type=spine）、开头的 ./，统一为 / 分隔。 */
 export function normalizeRef(ref) {
   return ref.replace(/[?#].*$/, '').replace(/^\.\//, '').replace(/\\/g, '/');
@@ -38,7 +42,7 @@ export function checkAssets(file, statements, assets) {
       : files.length
         ? ` Available in game/${dir}/: ${files.slice(0, MAX_SUGGESTIONS).join(', ')}${files.length > MAX_SUGGESTIONS ? ` (+${files.length - MAX_SUGGESTIONS} more)` : ''}.`
         : ` game/${dir}/ is empty.`;
-    diagnostics.push({ file, line: s.line, severity: 'error', code: 'ASSET_NOT_FOUND', message: `${what} references game/${dir}/${ref}, which does not exist.${hint}` });
+    diagnostics.push({ file, line: s.line, severity: 'error', code: 'ASSET_NOT_FOUND', message: `${what} references game/${dir}/${ref}, which does not exist.${hint}${canGenerate(dir) ? ` Generate it with webgal_asset (kind "${GENERATABLE[dir]}").` : ''}` });
   };
   for (const s of statements) {
     if (s.kind === 'dialogue') {

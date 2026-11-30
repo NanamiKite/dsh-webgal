@@ -5,6 +5,8 @@ import { lintScene } from './src/linter.js';
 import { initProject } from './src/project.js';
 import { DEFAULT_PORT } from './src/preview-server.js';
 import { writeScene } from './src/scene-writer.js';
+import { STORY_FILE, readStory, renderStory, writeStory } from './src/story.js';
+import { MOOD_NAMES } from './src/placeholder.js';
 
 /**
  * 不 import 任何 @deepseek-ai/* 包：链接安装的本地 bundle 从自身目录解析裸包名，找不到 DSH 安装目录里的包。
@@ -45,6 +47,18 @@ const LINT_SCHEMA = {
 
 const lintRender = (_args, lint) => [{ type: 'text', text: renderLint(lint) }];
 const lintValue = lint => ({ files: lint.files, errors: lint.summary.errors, warnings: lint.summary.warnings, diagnostics: lint.diagnostics });
+
+const STORY_SCHEMA = {
+  type: 'object', additionalProperties: false,
+  properties: {
+    title: { type: 'string' },
+    premise: { type: 'string' },
+    notes: { type: 'string' },
+    characters: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, name: { type: 'string' }, role: { type: 'string' }, figure: { type: 'string' } }, required: ['id'] } },
+    chapters: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string' }, scene: { type: 'string' }, summary: { type: 'string' }, branches: { type: 'array', items: { type: 'object', properties: { label: { type: 'string' }, to: { type: 'string' } }, required: ['to'] } } }, required: ['id'] } },
+  },
+  required: ['title', 'premise', 'notes', 'characters', 'chapters'],
+};
 
 function renderLint(lint) {
   if (lint.diagnostics.length === 0) return `No issues found in ${lint.files.length} scene file(s).`;
@@ -103,12 +117,13 @@ function tool({ name, description, parameters, output, execute, concurrencySafe 
 }
 
 /**
- * 五个 WebGAL 工具的定义。核心逻辑都在 src/ 的纯函数里，这里只负责参数校验、工作目录解析和输出渲染。
+ * 七个 WebGAL 工具的定义。核心逻辑都在 src/ 的纯函数里，这里只负责参数校验、工作目录解析和输出渲染。
  * @param deps.ctx 插件上下文（tools、workingDirectory）
  * @param deps.config 插件配置（runtimeTemplate）
  * @param deps.preview createPreviewManager() 实例
+ * @param deps.assets createAssetService() 实例
  */
-export function createTools({ ctx, config, preview }) {
+export function createTools({ ctx, config, preview, assets }) {
   const sessionCwd = exec => (exec.agent ? ctx.workingDirectory.ensure(exec.agent, exec.signal) : process.cwd());
   const projectRoot = async (dir, exec) => path.resolve(await sessionCwd(exec), dir);
 
@@ -234,6 +249,83 @@ export function createTools({ ctx, config, preview }) {
         if (args.action === 'stop') return preview.stop(root);
         if (args.action === 'status') return preview.status(root);
         return preview.start(root, args.port ?? DEFAULT_PORT);
+      },
+    }),
+
+    tool({
+      name: 'webgal_story',
+      description: 'Read or update the story outline in game/story.json: title, premise, characters, chapters with scene files and branches, and notes. '
+        + 'Read it before writing a scene so the plot stays consistent across sessions; write it after planning or when the outline changes. '
+        + 'Chapter ids must be unique and branches must point at existing chapter ids.',
+      parameters: {
+        project_dir: PROJECT_DIR,
+        action: { type: 'string', required: true, enum: ['read', 'write'], description: 'read returns the outline as text; write merges the patch into game/story.json.' },
+        patch: {
+          type: 'object',
+          description: 'Fields to merge for write. Top-level keys: title, premise, notes (strings); characters ([{ id, name?, role?, figure? }]); chapters ([{ id, title?, scene?, summary?, branches?: [{ label?, to }] }]). Arrays replace the previous value.',
+          properties: {
+            title: { type: 'string' },
+            premise: { type: 'string' },
+            notes: { type: 'string' },
+            characters: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, name: { type: 'string' }, role: { type: 'string' }, figure: { type: 'string' } }, required: ['id'] } },
+            chapters: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string' }, scene: { type: 'string' }, summary: { type: 'string' }, branches: { type: 'array', items: { type: 'object', properties: { label: { type: 'string' }, to: { type: 'string' } }, required: ['to'] } } }, required: ['id'] } },
+          },
+          additionalProperties: false,
+        },
+      },
+      output: {
+        schema: {
+          type: 'object', additionalProperties: false,
+          properties: { action: { type: 'string' }, exists: { type: 'boolean' }, file: { type: 'string' }, outline: { type: 'string' }, story: STORY_SCHEMA },
+          required: ['action', 'exists', 'file', 'outline'],
+        },
+        render: (_args, value) => [{ type: 'text', text: value.outline || `${value.file} does not exist yet; call webgal_story with action "write" to create it.` }],
+      },
+      async execute(args, exec) {
+        const root = await projectRoot(args.project_dir, exec);
+        if (args.action === 'read') {
+          const { exists, story, file } = readStory(root);
+          return { action: 'read', exists, file: path.relative(root, file).split(path.sep).join('/'), outline: renderStory(story), ...(exists ? { story } : {}) };
+        }
+        const story = writeStory(root, args.patch);
+        return { action: 'write', exists: true, file: STORY_FILE, outline: renderStory(story), story };
+      },
+    }),
+
+    tool({
+      name: 'webgal_asset',
+      description: `Create a game asset and register it so scripts can reference it. Writes game/<dir>/<name>.<ext> and records description and source in assets_meta.json. `
+        + `Kinds: background (PNG), figure (PNG with alpha), bgm, vocal (WAV). The default provider makes procedural placeholders: gradient backgrounds by mood, silhouette figures, silent audio. `
+        + `Use it after webgal_lint_scene reports ASSET_NOT_FOUND, then reference the returned path from the script.`
+        + ` Available moods: ${MOOD_NAMES.join(', ')}.`,
+      parameters: {
+        project_dir: PROJECT_DIR,
+        kind: { type: 'string', required: true, enum: ['background', 'figure', 'bgm', 'vocal'], description: 'Asset kind; decides the game/ subdirectory and file format.' },
+        name: { type: 'string', required: true, description: 'File base name. Lowercased and slugified; becomes <dir>/<name>.<ext>. Use the same name the script references.' },
+        description: { type: 'string', description: 'What the asset depicts or conveys; stored in assets_meta.json and used to pick the mood for backgrounds.' },
+        mood: { type: 'string', enum: MOOD_NAMES, description: 'Background mood preset. Overrides the guess from description.' },
+        color: { type: 'string', description: 'Figure colour as #rrggbb. Defaults to a palette pick derived from the name.' },
+        overwrite: { type: 'boolean', description: 'Replace an existing file with the same name. Default false: an existing file is kept and its metadata returned.' },
+      },
+      output: {
+        schema: {
+          type: 'object', additionalProperties: false,
+          properties: {
+            path: { type: 'string' }, kind: { type: 'string' }, provider: { type: 'string' }, created: { type: 'boolean' },
+            meta: { type: 'object', properties: { description: { type: 'string' }, source: { type: 'string' }, mood: { type: 'string' }, palette: { type: 'array', items: { type: 'string' } }, color: { type: 'string' }, silent: { type: 'boolean' } } },
+            providers: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, kinds: { type: 'array', items: { type: 'string' } } }, required: ['id', 'kinds'] } },
+          },
+          required: ['path', 'kind', 'provider', 'created', 'providers'],
+        },
+        render: (_args, value) => [{
+          type: 'text',
+          text: `${value.created ? 'Created' : 'Already exists'} game/${value.path} via ${value.provider}${value.meta?.description ? ` — ${value.meta.description}` : ''}\nReference it as: ${value.path}`,
+        }],
+      },
+      async execute(args, exec) {
+        const root = await projectRoot(args.project_dir, exec);
+        const { path: rel, kind, provider, created, meta } = await assets.create(root, args);
+        return { path: rel, kind, provider, created, ...(meta ? { meta } : {}), providers: assets.describe() };
       },
     }),
   ];

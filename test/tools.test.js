@@ -4,17 +4,19 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { assertSupportedJsonSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import { createTools } from '../tools.js';
+import { createAssetService } from '../src/asset-provider.js';
 import { createPreviewManager } from '../src/preview-server.js';
 import { makeProject, VALID_PROJECT } from './helpers.js';
 
-const TOOLS = ['webgal_init', 'webgal_list_assets', 'webgal_lint_scene', 'webgal_write_scene', 'webgal_preview'];
+const TOOLS = ['webgal_init', 'webgal_list_assets', 'webgal_lint_scene', 'webgal_write_scene', 'webgal_preview', 'webgal_story', 'webgal_asset'];
 
 function mount(cwd, config = { runtimeTemplate: '' }) {
   const registered = new Map();
   const ctx = { workingDirectory: { ensure: async () => cwd } };
   const preview = createPreviewManager();
-  for (const definition of createTools({ ctx, config, preview })) registered.set(definition.name, definition);
-  return { tools: registered, preview };
+  const assets = createAssetService();
+  for (const definition of createTools({ ctx, config, preview, assets })) registered.set(definition.name, definition);
+  return { tools: registered, preview, assets };
 }
 
 // 假 agent 让工具走 ctx.workingDirectory.ensure(exec.agent) 解析相对路径；没有 agent 时才回退到 process.cwd()。
@@ -25,7 +27,7 @@ async function call(tools, name, args) {
   return { value, text: tool.output.render(args, value).map(block => block.text).join('\n') };
 }
 
-test('registers exactly the five WebGAL tools with schemas the registry accepts', t => {
+test('registers exactly the seven WebGAL tools with schemas the registry accepts', t => {
   const { tools } = mount(makeProject(t, {}));
   assert.deepEqual([...tools.keys()], TOOLS);
   for (const tool of tools.values()) {
@@ -55,6 +57,13 @@ test('local argument validation agrees with the DSH validator on valid and inval
     ['webgal_preview', { project_dir: '.', action: 'start', port: '8080' }],
     ['webgal_lint_scene', { project_dir: '.', scene_file: 'start.txt' }],
     ['webgal_write_scene', { project_dir: '.', scene_file: 'a.txt' }],
+    ['webgal_story', { project_dir: '.', action: 'read' }],
+    ['webgal_story', { project_dir: '.', action: 'write' }],
+    ['webgal_story', { project_dir: '.', action: 'write', patch: { chapters: [{ id: 'a' }] } }],
+    ['webgal_story', { project_dir: '.', action: 'write', patch: { bogus: 1 } }],
+    ['webgal_asset', { project_dir: '.', kind: 'background', name: 'x' }],
+    ['webgal_asset', { project_dir: '.', kind: 'live2d', name: 'x' }],
+    ['webgal_asset', { project_dir: '.', kind: 'bgm', name: 'x', mood: 'not-a-mood' }],
   ];
   for (const [name, args] of samples) {
     const tool = tools.get(name);
@@ -125,4 +134,55 @@ test('invalid arguments fail as ToolArgsError before the body runs', async t => 
 test('a missing project is a plain error with the path in the message', async t => {
   const { tools } = mount(makeProject(t, {}));
   await assert.rejects(call(tools, 'webgal_lint_scene', { project_dir: 'nope' }), /Not a WebGAL project/);
+});
+
+test('story outline: read is empty, write merges, read renders it back', async t => {
+  const { tools } = mount(makeProject(t, {}));
+  const empty = await call(tools, 'webgal_story', { project_dir: '.', action: 'read' });
+  assert.equal(empty.value.exists, false);
+  assert.match(empty.text, /does not exist yet/);
+
+  const written = await call(tools, 'webgal_story', {
+    project_dir: '.', action: 'write',
+    patch: { title: 'Starlight', characters: [{ id: 'hero', name: 'Hachiman' }], chapters: [{ id: 'ch1', scene: 'chapter1.txt', branches: [{ label: 'Stay', to: 'ch2' }] }, { id: 'ch2' }] },
+  });
+  assert.equal(written.value.exists, true);
+  assert.match(written.text, /# Starlight\n\nCharacters:\n- hero \(Hachiman\)\n\nChapters:\n- ch1 \[chapter1\.txt\]\n  branches: Stay→ch2\n- ch2/);
+
+  const merged = await call(tools, 'webgal_story', { project_dir: '.', action: 'write', patch: { premise: 'A café after sunset.' } });
+  assert.equal(merged.value.story.title, 'Starlight', 'merge keeps other fields');
+  assert.equal(merged.value.story.premise, 'A café after sunset.');
+
+  await assert.rejects(call(tools, 'webgal_story', { project_dir: '.', action: 'write', patch: { chapters: [{ id: 'x', branches: [{ to: 'ghost' }] }] } }), /branches\[0\]\.to must reference/);
+});
+
+test('asset: lint reports ASSET_NOT_FOUND with a webgal_asset hint, generating clears it', async t => {
+  const { tools } = mount(makeProject(t, {}));
+  await call(tools, 'webgal_init', { project_dir: '.' });
+  const written = await call(tools, 'webgal_write_scene', { project_dir: '.', scene_file: 'start.txt', content: 'changeBg:cafe_dusk.png -next;\nbgm:theme.wav;\nWebGAL:Hi;\n' });
+  const notFound = written.value.lint.diagnostics.filter(d => d.code === 'ASSET_NOT_FOUND');
+  assert.equal(notFound.length, 2);
+  assert.match(notFound[0].message, /Generate it with webgal_asset \(kind "background"\)/);
+  assert.match(notFound[1].message, /Generate it with webgal_asset \(kind "bgm"\)/);
+
+  const bg = await call(tools, 'webgal_asset', { project_dir: '.', kind: 'background', name: 'cafe_dusk', description: 'The café interior, evening light' });
+  assert.equal(bg.value.path, 'background/cafe_dusk.png');
+  assert.equal(bg.value.provider, 'placeholder');
+  assert.equal(bg.value.meta.mood, 'indoor');
+  assert.match(bg.text, /^Created game\/background\/cafe_dusk\.png via placeholder — The café interior, evening light\nReference it as: background\/cafe_dusk\.png/);
+  assert.deepEqual(bg.value.providers, [{ id: 'placeholder', kinds: ['background', 'figure', 'bgm', 'vocal'] }]);
+
+  const fig = await call(tools, 'webgal_asset', { project_dir: '.', kind: 'figure', name: 'hero', description: 'Protagonist', color: '#993366' });
+  assert.equal(fig.value.meta.color, '#993366');
+  const again = await call(tools, 'webgal_asset', { project_dir: '.', kind: 'figure', name: 'hero' });
+  assert.equal(again.value.created, false);
+  assert.match(again.text, /^Already exists/);
+
+  await call(tools, 'webgal_asset', { project_dir: '.', kind: 'bgm', name: 'theme' });
+  const lint = await call(tools, 'webgal_lint_scene', { project_dir: '.' });
+  assert.deepEqual(lint.value.diagnostics.filter(d => d.code === 'ASSET_NOT_FOUND'), []);
+
+  const listed = await call(tools, 'webgal_list_assets', { project_dir: '.' });
+  assert.deepEqual(listed.value.assets.find(a => a.path === 'cafe_dusk.png').meta, { description: 'The café interior, evening light', source: 'placeholder', mood: 'indoor', palette: ['#5a4634', '#2e2318'] });
+  assert.match(listed.text, /cafe_dusk\.png — \{"description":"The café interior, evening light","source":"placeholder","mood":"indoor"/);
 });
