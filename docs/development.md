@@ -3,9 +3,10 @@
 ## 目录
 
 ```
-index.js              插件入口：apply() 注册工具，卸载时停止预览服务
-client.js             浏览器半侧：右侧边栏「WebGAL 工程」页签（手写 loader-factory，无构建）
+index.js              插件入口：apply() 注册工具与 /webgal 命令，卸载时停止预览服务
+client.js             浏览器半侧：右侧边栏「WebGAL 工程」页签，读状态、写工程、嵌预览（手写 loader-factory，无构建）
 tools.js              八个 ToolDefinition：参数校验、工作目录解析、输出渲染
+commands.js           面板的写入通道：一条 /webgal 命令，五个动作，复用 src/ 的同一批函数
 src/
   args.js             工具参数校验（DSH 支持的 JSON Schema 子集）
   parser.js           WebGAL 脚本 → 语句列表
@@ -14,14 +15,14 @@ src/
   linter-assets.js    资源引用层
   linter-control-flow.js  控制流层
   linter.js           lintScene：编排三层，单文件 / 全量模式
-  project.js          webgal_init 的工程初始化
+  project.js          webgal_init 的工程初始化；readGameName 读 config.txt 标题
   scene-writer.js     webgal_write_scene 的写入与自动 lint
   preview-server.js   node:http 静态服务；可把运行时目录与工程目录合并托管
   runtime.js          零依赖 zip 读取；安装 / 列出 / 解析 WebGAL 运行时版本
-  status.js           面板快照 .webgal-status.json：每个会改动工程的工具执行后刷新
+  status.js           面板快照 .webgal-status.json：每个会改动工程的工具或命令执行后刷新
   story.js            game/story.json 的校验、读写与渲染
   placeholder.js      零依赖位图编码（PNG / WAV）与占位素材生成
-  asset-provider.js   provider 注册表：生成 → 写入 game/ → 更新 assets_meta.json
+  asset-provider.js   provider 注册表：生成 → 写入 game/ → 更新 assets_meta.json；importFile 落盘拖入的现成文件
 test/                 node:test 测试与 fixture
 docs/                 按功能划分的文档
 ```
@@ -30,9 +31,11 @@ docs/                 按功能划分的文档
 
 ## 浏览器半侧
 
-`client.js` 走 DSH 的 loader-factory 协议：`window.__ModuleLoader__.load({ id: 包名, factory(require) })`，`require('react')` 由浏览器模块表提供。它只做两件事——`ctx.sidebarRightTabs.register` 声明页签类型，`ctx.slots.register({ name: 'sidebar.right.pane.tab', key: id })` 挂页面——数据全靠 `ctx.remote.workspaceFiles` 读 Host 写的 `.webgal-status.json`，不在浏览器侧重复任何校验逻辑。
+`client.js` 走 DSH 的 loader-factory 协议：`window.__ModuleLoader__.load({ id: 包名, factory(require) })`，`require('react')` 由浏览器模块表提供。它用 `ctx.sidebarRightTabs.register` 声明页签类型，`ctx.slots.register({ name: 'sidebar.right.pane.tab', key: id })` 挂页面。
 
-没有构建步骤，改 `client.js` 后 toggle 插件即可。`test/client.test.js` 用 devDependency 的 React 模拟 loader 环境验证注册和渲染，但**不能替代真实浏览器渲染**——主题、布局、slot 注入的实际表现要在 DSH 页面里看。
+读：`ctx.remote.workspaceFiles` 读 Host 写的 `.webgal-status.json` 和 `game/scene/*.txt` 原文（按行分页读完）。写：`ctx.remote.commands.execute(sessionId, '/webgal <json>', attachments)`，拖进来的文件先经 `ctx.fileUpload.upload` 拿回执再作为附件提交。面板不在浏览器侧重复任何校验逻辑——校验在 Host，错误原文显示在通知条里。预览是 `iframe`，`aspect-ratio: 16 / 9` 等比缩放；「弹出横屏窗口」调 `ctx.sidebarRight.float(tabId, rect)`。
+
+没有构建步骤，改 `client.js` 后 toggle 插件即可。`test/client.test.js` 用 devDependency 的 React 模拟 loader 环境，注入状态做服务端渲染，覆盖概览、大纲、脚本三个视图的渲染和写入通道的调用形状，但**不能替代真实浏览器渲染**——主题、布局、slot 注入、拖放的实际表现要在 DSH 页面里看。
 
 主题只用宿主 `design-platform.css` 里实际存在的 `--dsw-alias-*` token；加新 token 前先在那个文件里确认名字存在。
 
@@ -56,7 +59,7 @@ docs/                 按功能划分的文档
 ## 测试
 
 ```
-npm test           纯逻辑：参数校验、解析器、扫描器、三层 lint、初始化、写入、预览、运行时安装、快照、面板注册（Node 可跑）
+npm test           纯逻辑：参数校验、解析器、扫描器、三层 lint、初始化、写入、预览、运行时安装、快照、/webgal 命令、面板渲染（Node 可跑）
 npm run test:dsh   工具层，在 DSH 自带的 Electron 运行时下用真实的 dsh-tools 校验 schema；需要 DSH_INSTALL_DIR 和 DSH_NODE_EXECUTABLE
 ```
 
@@ -66,8 +69,9 @@ npm run test:dsh   工具层，在 DSH 自带的 Electron 运行时下用真实�
 
 ## 约束
 
-- `index.js` 和 `tools.js` 不 import 任何 `@deepseek-ai/*` 包。链接安装的本地 bundle 从自身目录解析裸包名，找不到 DSH 安装目录里的包。
-- 工具以 `ctx.tools.register()` 接受的 `ToolDefinition` 形状直接构造，参数校验由 `src/args.js` 承担。
+- `index.js`、`tools.js`、`commands.js` 不 import 任何 `@deepseek-ai/*` 包。链接安装的本地 bundle 从自身目录解析裸包名，找不到 DSH 安装目录里的包。
+- 工具以 `ctx.tools.register()` 接受的 `ToolDefinition` 形状直接构造，参数校验由 `src/args.js` 承担；命令以 `ctx.commands.register()` 接受的 `CommandDefinition` 形状直接构造，JSON 载荷在 handler 里解析。
+- 面板能做的每个写操作都同时有对应的工具（`init` ↔ `webgal_init`，`story` ↔ `webgal_story`，`write` ↔ `webgal_write_scene`，`asset` ↔ `webgal_asset` 的导入版，`preview` ↔ `webgal_preview`），两边调同一个函数，不要在一侧单独加逻辑。
 - 校验逻辑保持纯函数，不引入文件系统以外的副作用。
 
 ## 语法依据
