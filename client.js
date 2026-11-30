@@ -77,6 +77,20 @@ window.__ModuleLoader__.load({
 
     const describe = (error) => error?.message ?? String(error);
 
+    /**
+     * 预览服务跑在插件进程里，插件重载或 DSH 重启后快照里的地址会失效。
+     * 用一次 no-cors HEAD 探活：服务在 → resolve（opaque）；不在 → reject。
+     */
+    function previewAlive(url) {
+      return new Promise((resolve) => {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => { ctrl.abort(); resolve(false); }, 2500);
+        fetch(url, { method: 'HEAD', mode: 'no-cors', signal: ctrl.signal })
+          .then(() => resolve(true), () => resolve(false))
+          .finally(() => clearTimeout(timer));
+      });
+    }
+
     /** 在会话工作区内定位状态文件并读取；返回 { status, path } 或 { none } 或 { error }。 */
     async function loadStatus(files, sessionId) {
       // WorkspaceFileSearchRequest 的三个字段在 wire 上都是必填（Typert 边界校验会拒绝缺字段）。
@@ -91,7 +105,10 @@ window.__ModuleLoader__.load({
       if (!page.ok) return { error: describe(page.error) };
       if (!page.value.eof) return { error: 'status file exceeds one page' };
       try {
-        return { status: JSON.parse(page.value.text), path: rel };
+        const status = JSON.parse(page.value.text);
+        // 快照说有预览，但服务可能已经随插件重载停了：探活，不通就不显示按钮
+        if (status.preview && !(await previewAlive(status.preview))) status.preview = null;
+        return { status, path: rel };
       } catch (error) {
         return { error: error.message };
       }
