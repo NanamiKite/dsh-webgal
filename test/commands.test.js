@@ -7,8 +7,10 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { createCommands } from '../commands.js';
 import { createAssetService } from '../src/asset-provider.js';
+import { hashText } from '../src/hash.js';
 import { createPreviewManager } from '../src/preview-server.js';
-import { readStatus } from '../src/status.js';
+import { refreshStatus, readStatus } from '../src/status.js';
+import { readStory } from '../src/story.js';
 import { makeProject, VALID_PROJECT } from './helpers.js';
 
 /** 把文件表写到 root 下（makeProject 建的是临时目录本身，这里需要一个子目录当工程）。 */
@@ -118,7 +120,7 @@ test('asset imports the uploaded FileBlock verbatim and reports unsupported form
 
   const wrongType = await run({ a: 'asset', dir: 'game-project', kind: 'background' }, [file]);
   assert.equal(wrongType.kind, 'error');
-  assert.match(wrongType.text, /"\.OGG" is not a background format WebGAL can load/);
+  assert.match(wrongType.text, /"\.ogg" is not a background format WebGAL can load/, 'extensions are reported lowercased');
 
   const noStore = { ...fakeCtx('.'), get: () => undefined };
   const { definition } = build(noStore, t);
@@ -139,4 +141,81 @@ test('preview start, restart and stop drive the same manager as the tool', async
   assert.deepEqual(await run({ a: 'preview', dir: 'game-project', action: 'stop' }), { kind: 'success', text: 'Preview stopped.' });
   assert.equal(preview.status(root).running, false);
   assert.equal(readStatus(root).preview, null);
+});
+
+test('write refuses to clobber a scene the agent changed after the panel opened it, unless forced', async t => {
+  const { root, run } = setup(t);
+  materialize(root, VALID_PROJECT);
+  const original = readFileSync(path.join(root, 'game/scene/start.txt'), 'utf8');
+  const opened = hashText(original);
+  // Agent 在面板打开之后改了文件
+  writeFileSync(path.join(root, 'game/scene/start.txt'), 'WebGAL:agent edit;\n');
+  const refused = await run({ a: 'write', dir: 'game-project', scene: 'start.txt', content: 'WebGAL:panel edit;\n', expectedHash: opened });
+  assert.equal(refused.kind, 'error');
+  assert.match(refused.text, /^CONFLICT: game\/scene\/start\.txt changed on disk since it was opened \([0-9a-f.]+ now, [0-9a-f.]+ when opened\)/);
+  assert.equal(readFileSync(path.join(root, 'game/scene/start.txt'), 'utf8'), 'WebGAL:agent edit;\n', 'nothing was written');
+
+  // 重新打开后的指纹匹配 → 正常保存，草稿带错也照常落盘
+  const fresh = hashText('WebGAL:agent edit;\n');
+  const saved = await run({ a: 'write', dir: 'game-project', scene: 'start.txt', content: '# markdown residue\nWebGAL:panel edit;\n', expectedHash: fresh });
+  assert.equal(saved.kind, 'success');
+  assert.match(saved.text, /^Wrote game\/scene\/start\.txt: 1 errors, 0 warnings\.$/, 'start.txt is the root scene, so only the markdown residue counts');
+  assert.equal(readFileSync(path.join(root, 'game/scene/start.txt'), 'utf8'), '# markdown residue\nWebGAL:panel edit;\n');
+
+  // 不带指纹 = 明知改了也要覆盖；新建文件时指纹无所谓
+  const forced = await run({ a: 'write', dir: 'game-project', scene: 'start.txt', content: 'WebGAL:forced;\n', expectedHash: 'deadbeef.0' });
+  assert.equal(forced.kind, 'error', 'a stale hash is still refused');
+  const noHash = await run({ a: 'write', dir: 'game-project', scene: 'start.txt', content: 'WebGAL:forced;\n' });
+  assert.equal(noHash.kind, 'success');
+  const created = await run({ a: 'write', dir: 'game-project', scene: 'new.txt', content: 'WebGAL:new;\n', expectedHash: 'whatever.1' });
+  assert.equal(created.kind, 'success', 'no file to compare against');
+});
+
+test('story refuses a stale outline hash and accepts a fresh one', async t => {
+  const { root, run } = setup(t);
+  materialize(root, { ...VALID_PROJECT, 'game/story.json': JSON.stringify({ title: 'A', chapters: [{ id: 'ch1' }] }) });
+  const stale = await run({ a: 'story', dir: 'game-project', patch: { title: 'B' }, expectedHash: '00000000.1' });
+  assert.equal(stale.kind, 'error');
+  assert.match(stale.text, /^CONFLICT: game\/story\.json changed on disk/);
+  // 面板从快照里拿到的是补齐了空字段的大纲对象，Host 也按同一形态算指纹
+  const fresh = hashText(JSON.stringify(readStory(root).story));
+  const ok = await run({ a: 'story', dir: 'game-project', patch: { title: 'B' }, expectedHash: fresh });
+  assert.equal(ok.text, 'Story updated: 1 chapters, 0 characters.');
+  assert.equal(readStatus(root).storyHash, hashText(JSON.stringify(readStory(root).story)), 'snapshot hash is what the panel will send next time');
+});
+
+test('replace swaps an existing asset in place, keeps its path, and flips the meta source to upload', async t => {
+  const bytes = Buffer.from('real-png-bytes');
+  const { root, run } = setup(t, { png: bytes });
+  materialize(root, { ...VALID_PROJECT, 'assets_meta.json': JSON.stringify({ 'background/bg/room.jpg': { description: 'room', source: 'placeholder' } }) });
+  refreshStatus(root);
+  assert.equal(readStatus(root).assetSources['background/bg/room.jpg'], 'placeholder');
+  const file = { type: 'file', attachment: { attachmentId: 'png', name: 'Room Final.JPG', bytes: bytes.length } };
+
+  const replaced = await run({ a: 'asset', dir: 'game-project', kind: 'background', replace: 'background/bg/room.jpg' }, [file]);
+  assert.equal(replaced.kind, 'success');
+  assert.match(replaced.text, /^Replaced game\/background\/bg\/room\.jpg\. Reference it as: background\/bg\/room\.jpg$/);
+  assert.equal(readFileSync(path.join(root, 'game/background/bg/room.jpg'), 'utf8'), 'real-png-bytes', 'same path, so start.txt still resolves');
+  const meta = JSON.parse(readFileSync(path.join(root, 'assets_meta.json'), 'utf8'));
+  assert.equal(meta['background/bg/room.jpg'].source, 'upload');
+  assert.equal(readStatus(root).assetSources['background/bg/room.jpg'], 'upload');
+
+  const wrongExt = await run({ a: 'asset', dir: 'game-project', kind: 'background', replace: 'background/bg/room.jpg' }, [{ type: 'file', attachment: { attachmentId: 'png', name: 'x.png', bytes: bytes.length } }]);
+  assert.match(wrongExt.text, /Cannot replace game\/background\/bg\/room\.jpg with a "\.png" file: keep the same extension/);
+  const wrongKind = await run({ a: 'asset', dir: 'game-project', kind: 'bgm', replace: 'background/bg/room.jpg' }, [file]);
+  assert.match(wrongKind.text, /"\.jpg" is not a bgm format WebGAL can load/, 'a background file is not a bgm asset');
+  const escaped = await run({ a: 'asset', dir: 'game-project', kind: 'bgm', replace: 'bgm/../../escape.mp3' }, [{ type: 'file', attachment: { attachmentId: 'png', name: 'x.mp3', bytes: bytes.length } }]);
+  assert.match(escaped.text, /Cannot replace game\/bgm\/\.\.\/\.\.\/escape\.mp3: it does not exist/, 'only existing assets can be replaced');
+  const missing = await run({ a: 'asset', dir: 'game-project', kind: 'background', replace: 'background/nowhere.png' }, [file]);
+  assert.match(missing.text, /Cannot replace game\/background\/nowhere\.png: it does not exist/);
+});
+
+test('a long multi-line script with special characters round-trips through the JSON rawInput', async t => {
+  const { root, run } = setup(t);
+  materialize(root, VALID_PROJECT);
+  const content = Array.from({ length: 6000 }, (_, i) => `祥子:第 ${i} 行 "引号" ; \\反斜杠\\ :冒号 -横杠 |竖线\tTab 絵文字🎨;\n`).join('');
+  assert.ok(content.length > 200_000, 'payload is large');
+  const result = await run({ a: 'write', dir: 'game-project', scene: 'big.txt', content });
+  assert.equal(result.kind, 'success');
+  assert.equal(readFileSync(path.join(root, 'game/scene/big.txt'), 'utf8'), content, 'byte-exact');
 });

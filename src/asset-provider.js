@@ -105,17 +105,21 @@ export function createAssetService(providers = [placeholderProvider]) {
 
     /**
      * 把现成文件（面板拖进来的素材）原样写进 game/<dir>/<name><ext>，保留原扩展名与字节。
+     * path 给出时（相对 game/，如 background/bg/room.jpg）原样使用——同名替换必须保持路径不变，剧本引用才不会断。
      * @returns 与 create 同形；provider 固定为 "upload"
      */
-    async importFile(projectDir, { kind, name, ext, data, description, overwrite }) {
+    async importFile(projectDir, { kind, name, path: rel, ext, data, description, overwrite }) {
       const kindDef = ASSET_KINDS[kind];
       if (!kindDef) throw new Error(`Unsupported asset kind "${kind}"; expected one of ${Object.keys(ASSET_KINDS).join(', ')}`);
       const lowered = String(ext ?? '').toLowerCase();
       if (!IMPORT_EXTS[kind].includes(lowered)) throw new Error(`"${ext}" is not a ${kind} format WebGAL can load; expected ${IMPORT_EXTS[kind].join(', ')}`);
-      const base = slug(name);
+      let target = `${kindDef.dir}/${slug(name)}${lowered}`;
+      if (rel) {
+        target = String(rel).replace(/\\/g, '/');
+        if (!target.startsWith(`${kindDef.dir}/`) || target.split('/').includes('..')) throw new Error(`Invalid asset path "${rel}": expected a file under game/${kindDef.dir}/.`);
+      }
       return commit(projectDir, {
-        kind, dir: kindDef.dir, rel: `${kindDef.dir}/${base}${lowered}`, abs: path.join(projectDir, 'game', kindDef.dir, `${base}${lowered}`),
-        provider: 'upload', description, overwrite,
+        kind, dir: kindDef.dir, rel: target, abs: path.join(projectDir, 'game', target), provider: 'upload', description, overwrite,
       }, () => ({ data }));
     },
 

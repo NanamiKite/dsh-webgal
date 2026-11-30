@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { hashText } from '../src/hash.js';
 import { refreshStatus } from '../src/status.js';
 import { makeProject, VALID_PROJECT } from './helpers.js';
 
@@ -22,6 +23,11 @@ test('refreshStatus writes a snapshot with story, scenes, assets, diagnostics an
     background: ['bg/room.jpg'], figure: ['hero/figure.json', 'hero/smile.png'], bgm: ['summer.mp3'],
     scene: ['chapter2.txt', 'orphan.txt', 'start.txt'], vocal: ['V3.ogg', 'rain.wav'],
   });
+  // 面板冲突防护用的指纹：每个脚本一份，大纲一份；资源来源来自 assets_meta.json
+  assert.deepEqual(Object.keys(status.sceneHashes).sort(), ['chapter2.txt', 'orphan.txt', 'start.txt']);
+  assert.equal(status.sceneHashes['start.txt'], hashText(readFileSync(path.join(dir, 'game/scene/start.txt'), 'utf8')));
+  assert.equal(status.storyHash, hashText(JSON.stringify(status.story)));
+  assert.deepEqual(status.assetSources, {});
   assert.deepEqual(status.summary, { files: 3, errors: 0, warnings: 1 });
   assert.equal(status.diagnostics[0].code, 'ORPHAN_SCENE');
   assert.equal(status.diagnosticsTruncated, 0);
@@ -70,7 +76,14 @@ test('refreshStatus on a fresh project reports an empty story and a clean lint',
   writeFileSync(path.join(dir, 'game/scene/start.txt'), 'WebGAL:Hi;\n');
   const status = refreshStatus(dir);
   assert.equal(status.hasStory, false);
+  assert.equal(status.storyHash, null, 'no story.json → nothing to compare against');
+  assert.deepEqual(status.sceneHashes, { 'start.txt': hashText('WebGAL:Hi;\n') });
   assert.equal(status.title, path.basename(dir), 'no story.json and no config.txt: the directory name');
   assert.deepEqual(status.assets, { scene: ['start.txt'] });
   assert.deepEqual(status.summary, { files: 1, errors: 0, warnings: 0 });
+});
+
+test('assetSources mirrors the source field of assets_meta.json for every asset that has one', t => {
+  const dir = makeProject(t, { ...VALID_PROJECT, 'assets_meta.json': JSON.stringify({ 'background/bg/room.jpg': { source: 'placeholder' }, 'bgm/summer.mp3': { source: 'upload', description: 'x' } }) });
+  assert.deepEqual(refreshStatus(dir).assetSources, { 'background/bg/room.jpg': 'placeholder', 'bgm/summer.mp3': 'upload' });
 });
