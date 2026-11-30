@@ -84,13 +84,13 @@ test('the merged resolver still refuses traversal through the runtime dir', asyn
   const runtime = makeProject(t, { 'index.html': 'x' });
   const session = await startPreview(dir, { port: 0, runtimeDir: runtime });
   t.after(session.close);
-  const c = new TcpClient();
-  const status = await rawGet(c, session.port, '/assets/..%2f..%2fpackage.json');
+  const status = await rawGet(session.port, '/assets/..%2f..%2fpackage.json');
   assert.equal(status, '404');
 });
-function rawGet(socket, port, rawPath) {
+
+function rawGet(port, rawPath) {
   return new Promise((resolve, reject) => {
-    socket.connect(port, '127.0.0.1', () => {
+    const socket = net.connect(port, '127.0.0.1', () => {
       socket.write(`GET ${rawPath} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n`);
     });
     socket.once('data', (chunk) => { resolve(chunk.toString().split('\r\n')[0].split(' ')[1]); socket.destroy(); });
