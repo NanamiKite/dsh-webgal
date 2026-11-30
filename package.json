@@ -1,0 +1,10 @@
+{
+  "name": "@local/dsh-webgal",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "WebGAL visual novel toolchain for DeepSeek Harness agents: project init, deterministic three-layer script lint, asset listing, and local preview.",
+  "scripts": {
+    "test": "node --test"
+  }
+}
