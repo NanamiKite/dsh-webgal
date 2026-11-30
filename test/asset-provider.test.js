@@ -33,7 +33,7 @@ test('create writes the file into the right game/ directory and records meta', a
   const fig = await service.create(dir, { kind: 'figure', name: 'hero', description: 'Protagonist' });
   assert.equal(fig.path, 'figure/hero.png');
   const vox = await service.create(dir, { kind: 'vocal', name: 'V3' });
-  assert.equal(vox.path, 'vocal/V3.wav');
+  assert.equal(vox.path, 'vocal/v3.wav', 'names are slugified to lowercase for cross-platform paths');
   assert.equal(vox.meta.silent, true);
 
   const listed = listAssets(dir).assets;
