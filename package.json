@@ -11,16 +11,36 @@
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
-  "files": ["index.js", "client.js", "tools.js", "src", "cordis.patch.yml", "locale/*.json", "icon.svg", "README.md", "LICENSE", "docs"],
+  "files": [
+    "index.js",
+    "client.js",
+    "tools.js",
+    "src",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "LICENSE",
+    "docs"
+  ],
   "scripts": {
-    "test": "node --test --test-isolation=none test/args.test.js test/parser.test.js test/asset-scanner.test.js test/linter-syntax.test.js test/linter-assets.test.js test/linter-control-flow.test.js test/linter.test.js test/project.test.js test/scene-writer.test.js test/preview-server.test.js test/story.test.js test/placeholder.test.js test/asset-provider.test.js",
+    "test": "node --test --test-isolation=none test/args.test.js test/parser.test.js test/asset-scanner.test.js test/linter-syntax.test.js test/linter-assets.test.js test/linter-control-flow.test.js test/linter.test.js test/project.test.js test/scene-writer.test.js test/preview-server.test.js test/story.test.js test/placeholder.test.js test/asset-provider.test.js test/status.test.js test/client.test.js",
     "test:dsh": "powershell -NoProfile -ExecutionPolicy Bypass -File test/dsh-tests.ps1"
   },
   "dsh": {
-    "bundle": { "patch": "./cordis.patch.yml" },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
     "client": {
       "platform": "web",
-      "inject": ["@deepseek-ai/dsh-client-ui-sidebar-right", "@deepseek-ai/dsh-api-workspace-files"]
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-api-workspace-files"
+      ]
     }
+  },
+  "devDependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   }
 }
