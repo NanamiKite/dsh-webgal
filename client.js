@@ -57,8 +57,10 @@ window.__ModuleLoader__.load({
         deleteChapter: '删除章节',
         scriptEditor: '脚本编辑', saveHint: 'Ctrl+S 保存；每条语句以分号结尾，资源写 game/ 下的相对路径。',
         template: (name) => `; ${name}\n; 每条语句以分号结尾；资源放在 game/background、game/figure、game/bgm、game/vocal。\n`,
-        dropHint: '拖到这里，或点击选择文件', dropActive: '松开即导入',
+        dropHint: '拖到这里，或点击选择文件', dropActive: '松开即导入', replaceHint: '拖到这里替换', placeholder: '占位', uploaded: '上传',
         overwriteAsk: (name) => `${name} 已存在，覆盖它？`,
+        conflictTitle: 'Agent 改了这个文件', conflictBody: '你的修改还在编辑区。重新加载会丢弃它们；仍然覆盖会丢掉 Agent 的改动。',
+        reloadDiscard: '重新加载（丢弃我的修改）', overwriteAnyway: '仍然覆盖',
         openScene: (name) => `打开脚本 ${name}`,
       },
       en: {
@@ -85,8 +87,10 @@ window.__ModuleLoader__.load({
         deleteChapter: 'Delete chapter',
         scriptEditor: 'Script editor', saveHint: 'Ctrl+S saves; every statement ends with a semicolon; resources are paths under game/.',
         template: (name) => `; ${name}\n; One statement per line, each ending with ";"; resources live under game/background, game/figure, game/bgm, game/vocal.\n`,
-        dropHint: 'Drop files here or click to pick', dropActive: 'Drop to import',
+        dropHint: 'Drop files here or click to pick', dropActive: 'Drop to import', replaceHint: 'Drop here to replace', placeholder: 'placeholder', uploaded: 'uploaded',
         overwriteAsk: (name) => `${name} already exists. Overwrite it?`,
+        conflictTitle: 'The agent changed this file', conflictBody: 'Your edits are still in the editor. Reloading discards them; overwriting discards the agent\'s changes.',
+        reloadDiscard: 'Reload (discard my edits)', overwriteAnyway: 'Overwrite anyway',
         openScene: (name) => `Open script ${name}`,
       },
     };
@@ -108,6 +112,20 @@ window.__ModuleLoader__.load({
     };
 
     const describe = (error) => error?.message ?? String(error);
+
+    /**
+     * 内容指纹，与 Host 的 src/hash.js 逐字等价（UTF-8 字节的 FNV-1a 32 位 + 字节长度）。
+     * 打开脚本时记下指纹，保存时带上；Host 发现文件在此期间变了就拒绝，避免 textarea 和 Agent 互相静默覆盖。
+     */
+    function hashText(text) {
+      const bytes = new TextEncoder().encode(text);
+      let hash = 0x811c9dc5;
+      for (const byte of bytes) {
+        hash ^= byte;
+        hash = Math.imul(hash, 0x01000193) >>> 0;
+      }
+      return `${hash.toString(16).padStart(8, '0')}.${bytes.length.toString(16)}`;
+    }
 
     /**
      * 预览服务跑在插件进程里，插件重载或 DSH 重启后快照里的地址会失效。
@@ -136,6 +154,9 @@ window.__ModuleLoader__.load({
       }
       return { value: parts.join('\n') };
     }
+
+    /** 工程相对会话工作区的路径（"." 表示工作区根本身）→ game/scene 下某个脚本的相对路径。 */
+    const scenePath = (dir, scene) => `${dir === '.' ? '' : `${dir}/`}game/scene/${scene}`;
 
     /** 在会话工作区内定位状态文件并读取；返回 { status, path } 或 { none } 或 { error }。 */
     async function loadStatus(files, sessionId) {
@@ -287,8 +308,8 @@ window.__ModuleLoader__.load({
         React.createElement(Button, { primary: true, disabled: busy, onClick: () => create(dirName.trim() || 'webgal-game', title.trim()) }, t.create));
     }
 
-    /** 一个素材投放区：拖入或点选文件即导入。 */
-    function AssetZone({ kind, files, accept, busy, t, onImport }) {
+    /** 一个素材投放区：拖入或点选文件即新增；拖到已有素材卡片上则同名替换（路径不变，剧本引用不断）。 */
+    function AssetZone({ kind, files, sources, accept, busy, t, onImport }) {
       const [over, setOver] = useState(false);
       const inputRef = useRef(null);
       return React.createElement('div', { role: 'button', tabIndex: 0, 'aria-label': kind,
@@ -300,12 +321,28 @@ window.__ModuleLoader__.load({
           onChange: (e) => { if (e.target.files.length) onImport(kind, e.target.files); e.target.value = ''; } }),
         React.createElement('div', { style: style.row }, React.createElement('strong', null, kind), React.createElement('span', { style: style.muted }, `· ${files.length}`)),
         React.createElement('div', { style: { color: T.label3, marginTop: 2 } }, over ? t.dropActive : t.dropHint),
-        files.length > 0 && React.createElement('div', { style: { ...style.code, marginTop: 4, maxHeight: 72, overflow: 'hidden' } }, files.join(', ')));
+        files.map((file) => React.createElement(AssetCard, { key: file, rel: `${kind}/${file}`, source: sources[`${kind}/${file}`], t, disabled: busy, onReplace: (rel, list) => onImport(kind, list, rel) })));
+    }
+
+    /** 已有素材卡片：显示来源；接收拖放做同名替换。 */
+    function AssetCard({ rel, source, t, disabled, onReplace }) {
+      const [over, setOver] = useState(false);
+      const badge = (text, color) => React.createElement('span', { style: { fontSize: 10, color, border: `1px solid ${T.border}`, borderRadius: 4, padding: '0 4px', flex: 'none' } }, text);
+      return React.createElement('div', { role: 'button', tabIndex: 0, title: `${t.replaceHint}: ${rel}`, 'aria-label': rel,
+        onDragOver: (e) => { e.preventDefault(); e.stopPropagation(); if (!disabled) setOver(true); }, onDragLeave: () => setOver(false),
+        onDrop: (e) => { e.preventDefault(); e.stopPropagation(); setOver(false); if (e.dataTransfer.files.length) onReplace(rel, e.dataTransfer.files); },
+        onClick: (e) => e.stopPropagation(),
+        style: { ...style.row, marginTop: 4, padding: '4px 6px', borderRadius: 6, border: `1px dashed ${over ? T.primaryFill : T.border}`, background: over ? T.hover : 'transparent', cursor: 'pointer', opacity: disabled ? 0.6 : 1 } },
+        React.createElement('code', { style: { ...style.code, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, rel.replace(/^[^/]+\//, '')),
+        source === 'placeholder' && badge(t.placeholder, T.warn),
+        source === 'upload' && badge(t.uploaded, T.label3));
     }
 
     /** 大纲编辑：整个 story 作为一次 patch 提交（数组整体替换，与 webgal_story 的语义一致）。 */
     function OutlineEditor({ t, story, busy, onSave, onClose }) {
       const [draft, setDraft] = useState(() => ({ title: '', premise: '', notes: '', characters: [], chapters: [], ...story }));
+      // 打开时的大纲指纹：保存时带上，Agent 在此期间改过 story.json 就由 Host 拒绝
+      const [openedHash] = useState(() => hashText(JSON.stringify(story)));
       const set = (key, value) => setDraft((d) => ({ ...d, [key]: value }));
       const patchItem = (list, index, patch) => list.map((item, i) => (i === index ? { ...item, ...patch } : item));
       const removeItem = (list, index) => list.filter((_, i) => i !== index);
@@ -318,7 +355,7 @@ window.__ModuleLoader__.load({
         characters: draft.characters.map(({ id, name, role, figure }) => ({ id, ...(name ? { name } : {}), ...(role ? { role } : {}), ...(figure ? { figure } : {}) })),
         chapters: draft.chapters.map((ch) => ({ id: ch.id, ...(ch.title ? { title: ch.title } : {}), ...(ch.scene ? { scene: ch.scene } : {}), ...(ch.summary ? { summary: ch.summary } : {}),
           ...(ch.branches?.length ? { branches: ch.branches.map((b) => ({ ...(b.label ? { label: b.label } : {}), to: b.to })) } : {}) })),
-      });
+      }, openedHash);
 
       const header = React.createElement('div', { style: { ...style.row, marginBottom: 8 } },
         React.createElement(IconButton, { label: t.back, onClick: onClose }, ICONS.back),
@@ -372,10 +409,13 @@ window.__ModuleLoader__.load({
         React.createElement(Section, { title: `${t.chapters} · ${draft.chapters.length}`, actions: addChapter }, chapterRows));
     }
 
-    /** 脚本编辑：textarea 原文编辑，保存走 /webgal write（与 webgal_write_scene 同一函数，自动 lint）。 */
-    function ScriptEditor({ t, target, setTarget, diagnostics, busy, onSave, onClose }) {
+    /**
+     * 脚本编辑：textarea 原文编辑，保存走 /webgal write（与 webgal_write_scene 同一函数：先落盘再 lint，带错也能存草稿）。
+     * isDirty 由内容与已保存内容比较得出；target.conflict 为真表示 Agent 在我打开后改过这个文件，给“重新加载 / 仍然覆盖”两个出口。
+     */
+    function ScriptEditor({ t, target, setTarget, diagnostics, busy, onSave, onReload, onClose }) {
       const ref = useRef(null);
-      const dirty = target.content !== target.saved;
+      const isDirty = target.content !== target.saved;
       const mine = diagnostics.filter((d) => d.file === target.scene);
       // 从诊断跳转进来：选中那一行
       useEffect(() => {
@@ -389,14 +429,20 @@ window.__ModuleLoader__.load({
       }, []);
       return React.createElement('div', null,
         React.createElement('div', { style: { ...style.row, marginBottom: 8 } },
-          React.createElement(IconButton, { label: t.back, onClick: () => { if (!dirty || window.confirm(t.unsaved)) onClose(); } }, ICONS.back),
+          React.createElement(IconButton, { label: t.back, onClick: () => { if (!isDirty || window.confirm(t.unsaved)) onClose(); } }, ICONS.back),
           React.createElement('span', { style: { flex: 1, minWidth: 0 } }, t.scriptEditor, ' ', React.createElement('code', { style: style.code }, target.scene)),
-          dirty && React.createElement('span', { style: { fontSize: 11, color: T.warn } }, t.unsaved),
-          React.createElement(Button, { primary: true, disabled: busy || !dirty, onClick: onSave }, t.save)),
+          isDirty && React.createElement('span', { style: { fontSize: 11, color: T.warn } }, t.unsaved),
+          React.createElement(Button, { primary: true, disabled: busy || !isDirty, onClick: () => onSave(false) }, t.save)),
+        target.conflict && React.createElement('div', { role: 'alert', style: { margin: '0 0 8px', padding: '6px 10px', borderRadius: 8, fontSize: 12, lineHeight: 1.5, border: `1px solid ${T.error}`, color: T.error } },
+          React.createElement('div', { style: { fontWeight: 600 } }, t.conflictTitle),
+          React.createElement('div', { style: { color: T.label2 } }, t.conflictBody),
+          React.createElement('div', { style: { ...style.row, marginTop: 6 } },
+            React.createElement(Button, { onClick: onReload }, t.reloadDiscard),
+            React.createElement(Button, { primary: true, disabled: busy, onClick: () => onSave(true) }, t.overwriteAnyway))),
         React.createElement('textarea', { ref, spellCheck: false, 'aria-label': target.scene,
           style: { ...style.textarea, minHeight: 360, fontFamily: 'ui-monospace, Consolas, monospace', fontSize: 12, lineHeight: '20px' },
           value: target.content, onChange: (e) => setTarget((cur) => ({ ...cur, content: e.target.value })),
-          onKeyDown: (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (dirty && !busy) onSave(); } } }),
+          onKeyDown: (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (isDirty && !busy) onSave(false); } } }),
         React.createElement('div', { style: { fontSize: 11, color: T.label3, margin: '4px 0 8px' } }, t.saveHint),
         React.createElement(Section, { title: `${t.diagnostics} · ${target.scene}` },
           mine.length === 0 ? React.createElement('span', { style: style.muted }, t.clean)
@@ -472,13 +518,27 @@ window.__ModuleLoader__.load({
       useEffect(() => { if (tabVisible) load(true); }, [tabVisible, load]);
       useEffect(() => { if (!bindCommands) return; return bindCommands({ refresh: () => load(true) }); }, [bindCommands, load]);
 
-      /** 所有面板写入共用：busy 标记 + 失败进通知条。 */
-      const guarded = async (work) => {
+      // 冲突防护：编辑器打开时，快照里这个文件的指纹变了，说明 Agent 改过它。
+      // 我没改动 → 静默重读；我有未保存修改 → 亮冲突横幅，让用户选重新加载或仍然覆盖。
+      const dir = state.path ? state.path.replace(/\/?\.webgal-status\.json$/, '').replace(/^\.\//, '') || '.' : null;
+      const snapshotHash = view === 'script' && target ? state.status?.sceneHashes?.[target.scene] : undefined;
+      useEffect(() => {
+        if (snapshotHash === undefined || snapshotHash === target?.hash || snapshotHash === hashText(target?.content ?? '')) return;
+        if (target.content !== target.saved) { setTarget((cur) => (cur ? { ...cur, conflict: true } : cur)); return; }
+        let alive = true;
+        readText(files, sessionId, scenePath(dir, target.scene)).then((read) => {
+          if (alive && !read.error) setTarget((cur) => (cur && cur.content === cur.saved ? { ...cur, content: read.value, saved: read.value, hash: hashText(read.value) } : cur));
+        });
+        return () => { alive = false; };
+      }, [snapshotHash]); // eslint-disable-line react-hooks/exhaustive-deps -- 只在快照指纹变化时跑
+
+      /** 所有面板写入共用：busy 标记 + 失败进通知条；ignore 命中的错误由调用方自己处理（如冲突横幅）。 */
+      const guarded = async (work, ignore) => {
         setBusy(true);
         try {
           await work();
         } catch (error) {
-          setNotice({ kind: 'error', text: error.message === 'no write channel' ? t.noChannel : describe(error) });
+          if (!(ignore && ignore.test(error.message))) setNotice({ kind: 'error', text: error.message === 'no write channel' ? t.noChannel : describe(error) });
         } finally {
           setBusy(false);
         }
@@ -502,8 +562,6 @@ window.__ModuleLoader__.load({
         const summary = s.summary ?? { errors: 0, warnings: 0 };
         const errors = summary.errors;
         const warnings = summary.warnings;
-        const dir = state.path.replace(/\/?\.webgal-status\.json$/, '').replace(/^\.\//, '') || '.';
-        const scenePath = (scene) => `${dir === '.' ? '' : `${dir}/`}game/scene/${scene}`;
         // 错误置顶，再按文件/行；只展示前 N 条，计数用 summary（Host 侧全量）
         const diagnostics = [...(s.diagnostics ?? [])].sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'error' ? -1 : 1));
         const hidden = (s.diagnosticsTruncated ?? 0) + Math.max(0, diagnostics.length - MAX_SHOWN_DIAGNOSTICS);
@@ -516,28 +574,35 @@ window.__ModuleLoader__.load({
         const openScript = (scene, { jumpLine, chapterId, title } = {}) => guarded(async () => {
           let content = t.template(title ?? scene);
           if (sceneSet.has(scene)) {
-            const read = await readText(files, sessionId, scenePath(scene));
+            const read = await readText(files, sessionId, scenePath(dir, scene));
             if (read.error) throw new Error(read.error);
             content = read.value;
           }
-          setTarget({ scene, content, saved: content, jumpLine, chapterId: chapterId ?? null });
+          setTarget({ scene, content, saved: content, hash: hashText(content), conflict: false, jumpLine, chapterId: chapterId ?? null });
           setView('script');
         });
         const openChapter = (ch) => openScript(ch.scene || `${slug(ch.id)}.txt`, { chapterId: ch.scene ? null : ch.id, title: ch.title || ch.id });
-        const saveScript = () => guarded(async () => {
+        const CONFLICT = /^CONFLICT:/;
+        /** force=false 带打开时记下的指纹，Host 发现文件变了就拒绝并转到冲突横幅；force=true 明知改了也要覆盖。 */
+        const saveScript = (force) => guarded(async () => {
           if (!target) return;
-          let text = await bridge.run({ a: 'write', dir, scene: target.scene, content: target.content });
-          // 章节还没登记场景文件时，首次保存顺手补进大纲
-          if (target.chapterId) text += `\n${await bridge.run({ a: 'story', dir, patch: { chapters: chapters.map((c) => (c.id === target.chapterId ? { ...c, scene: target.scene } : c)) } })}`;
-          setTarget((cur) => (cur ? { ...cur, saved: cur.content, chapterId: null } : cur));
-          setNotice({ kind: 'ok', text });
-          setFrameKey((k) => k + 1);
-        });
-        const importAssets = (kind, fileList) => guarded(async () => {
+          try {
+            let text = await bridge.run({ a: 'write', dir, scene: target.scene, content: target.content, ...(force ? {} : { expectedHash: target.hash }) });
+            // 章节还没登记场景文件时，首次保存顺手补进大纲
+            if (target.chapterId) text += `\n${await bridge.run({ a: 'story', dir, patch: { chapters: chapters.map((c) => (c.id === target.chapterId ? { ...c, scene: target.scene } : c)) } })}`;
+            setTarget((cur) => (cur ? { ...cur, saved: cur.content, hash: hashText(cur.content), conflict: false, chapterId: null } : cur));
+            setNotice({ kind: 'ok', text });
+            setFrameKey((k) => k + 1);
+          } catch (error) {
+            if (CONFLICT.test(error.message)) setTarget((cur) => (cur ? { ...cur, conflict: true } : cur));
+            throw error;
+          }
+        }, CONFLICT);
+        const importAssets = (kind, fileList, replace) => guarded(async () => {
           const lines = [];
           for (const blob of fileList) {
-            const text = await bridge.run({ a: 'asset', dir, kind }, [blob]);
-            // Host 不覆盖同名文件；用户确认后再提交一次覆盖
+            const text = await bridge.run({ a: 'asset', dir, kind, ...(replace ? { replace } : {}) }, [blob]);
+            // Host 不覆盖同名文件；用户确认后再提交一次覆盖。替换（replace）由 Host 强制覆盖，路径不变
             const kept = text.match(/^Kept existing game\/(\S+)/);
             lines.push(kept && window.confirm(t.overwriteAsk(kept[1])) ? await bridge.run({ a: 'asset', dir, kind, overwrite: true }, [blob]) : text);
           }
@@ -604,13 +669,19 @@ window.__ModuleLoader__.load({
               : React.createElement('ul', { style: style.ul }, characters.map((c) => React.createElement('li', { key: c.id }, c.name || c.id, c.role && React.createElement('span', { style: style.muted }, ` — ${c.role}`), c.figure && React.createElement('span', { style: style.muted }, ` [${c.figure}]`))))),
           React.createElement(Section, { title: t.assets },
             React.createElement('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8 } },
-              ASSET_KINDS.map((kind) => React.createElement(AssetZone, { key: kind, kind, files: assetFiles(kind), accept: ACCEPT[kind], busy, t, onImport: importAssets })))));
+              ASSET_KINDS.map((kind) => React.createElement(AssetZone, { key: kind, kind, files: assetFiles(kind), sources: s.assetSources ?? {}, accept: ACCEPT[kind], busy, t, onImport: importAssets })))));
 
         const body = view === 'script' && target
-          ? React.createElement(ScriptEditor, { t, target, setTarget, diagnostics, busy, onSave: saveScript, onClose: () => { setView('overview'); setTarget(null); } })
+          ? React.createElement(ScriptEditor, { t, target, setTarget, diagnostics, busy, onSave: saveScript,
+              onReload: () => guarded(async () => {
+                const read = await readText(files, sessionId, scenePath(dir, target.scene));
+                if (read.error) throw new Error(read.error);
+                setTarget((cur) => (cur ? { ...cur, content: read.value, saved: read.value, hash: hashText(read.value), conflict: false } : cur));
+              }),
+              onClose: () => { setView('overview'); setTarget(null); } })
           : view === 'outline'
             ? React.createElement(OutlineEditor, { key: outlineKey, t, story, busy, onClose: () => setView('overview'),
-                onSave: (patch) => guarded(async () => { setNotice({ kind: 'ok', text: await bridge.run({ a: 'story', dir, patch }) }); setView('overview'); load(true); }) })
+                onSave: (patch, expectedHash) => guarded(async () => { setNotice({ kind: 'ok', text: await bridge.run({ a: 'story', dir, patch, expectedHash }) }); setView('overview'); load(true); }) })
             : overview;
 
         // 宽容器（弹出横屏/全屏）且在概览：游戏帧 + 诊断居左，其余居右；其他情况单列
@@ -629,6 +700,8 @@ window.__ModuleLoader__.load({
 
     return {
       inject: ['slots', 'locale', 'sidebarRightTabs', 'sidebarRight', 'remote', 'remote.workspaceFiles', 'remote.commands', 'fileUpload'],
+      // 测试用：与 src/hash.js 做一致性比对
+      hashText,
       apply(ctx) {
         const localeOf = () => ctx.locale.getSnapshot().active;
         const t = (key) => strings(localeOf())[key] ?? key;

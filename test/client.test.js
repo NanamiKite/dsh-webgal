@@ -92,7 +92,7 @@ test('the panel renders localized loading and no-project states through React', 
 test('a loaded project renders the overview: preview frame, chapters, diagnostics, asset zones and pop-out', () => {
   const status = {
     title: '爱素糖', story: { title: '爱素糖', characters: [{ id: 'soyo', name: '祥子' }], chapters: [{ id: 'ch1', title: '放学后', scene: 'chapter1.txt', branches: [{ label: '去天台', to: 'ch2' }] }, { id: 'ch2', title: '文化祭', scene: '' }] },
-    scenes: ['chapter1.txt', 'start.txt'], assets: { background: ['sunset_sky.jpg'], scene: ['chapter1.txt', 'start.txt'] },
+    scenes: ['chapter1.txt', 'start.txt'], assets: { background: ['sunset_sky.jpg'], scene: ['chapter1.txt', 'start.txt'] }, assetSources: { 'background/sunset_sky.jpg': 'placeholder' },
     diagnostics: [{ file: 'chapter1.txt', line: 3, severity: 'error', code: 'ASSET_NOT_FOUND', message: 'missing' }], diagnosticsTruncated: 0,
     summary: { files: 2, errors: 1, warnings: 0 }, preview: 'http://127.0.0.1:7904/', updatedAt: '2026-12-01T00:00:00.000Z',
   };
@@ -106,6 +106,8 @@ test('a loaded project renders the overview: preview frame, chapters, diagnostic
   assert.match(html, /chapter1\.txt:3/, 'diagnostics render with file:line');
   assert.match(html, /background/, 'asset zones render');
   assert.match(html, /sunset_sky\.jpg/);
+  assert.match(html, />占位</, 'placeholder assets carry a badge');
+  assert.match(html, /title="拖到这里替换: background\/sunset_sky\.jpg"/, 'existing assets are drop targets for same-name replacement');
   assert.match(html, /1 个错误需要修复/);
   assert.doesNotMatch(html, /grid-template-columns/, 'narrow container stays single-column (width unmeasured)');
 });
@@ -127,6 +129,12 @@ test('the outline editor renders every story field and the script editor shows t
   assert.match(script, /WebGAL:Hi;&#x27;|WebGAL:Hi;/, 'textarea shows the scene text');
   assert.match(script, /chapter1\.txt:2/, 'diagnostics filtered to the open scene');
   assert.match(script, /Ctrl\+S/, 'save hint');
+  assert.doesNotMatch(script, /Agent 改了这个文件/, 'no conflict banner without a conflict');
+
+  const conflict = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content: 'WebGAL:mine;\n', saved: 'WebGAL:Hi;\n', hash: 'x', conflict: true } });
+  assert.match(conflict, /Agent 改了这个文件/);
+  assert.match(conflict, /重新加载（丢弃我的修改）/);
+  assert.match(conflict, /仍然覆盖/);
 });
 
 /** 用状态注入做服务端渲染：第 n 个 useState（Panel 自己的 hook 顺序）用 overrides[n] 替代初值。 */
