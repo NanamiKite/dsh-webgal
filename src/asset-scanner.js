@@ -24,8 +24,8 @@ export function scanAssetDirs(projectDir) {
 }
 
 /**
- * 列出工程全部资源。若根目录存在可选的 assets_meta.json（{ "<目录>/<相对路径>": { ...语义元数据 } }），
- * 把对应条目挂到 assets[i].meta 上。
+ * 列出工程全部资源：{ assets: [{ dir, path, meta? }] }。若根目录存在可选的 assets_meta.json
+ * （{ "<目录>/<相对路径>": { ...语义元数据 } }），把对应条目挂到 meta 上。
  */
 export function listAssets(projectDir) {
   const dirs = scanAssetDirs(projectDir);
@@ -39,7 +39,7 @@ export function listAssets(projectDir) {
       assets.push(entry);
     }
   }
-  return { projectDir, assets };
+  return { assets };
 }
 
 function readAssetsMeta(metaPath) {

@@ -5,6 +5,7 @@
   "type": "module",
   "description": "WebGAL visual novel toolchain for DeepSeek Harness agents: project init, deterministic three-layer script lint, asset listing, and local preview.",
   "scripts": {
-    "test": "node --test --test-isolation=none"
+    "test": "node --test --test-isolation=none test/parser.test.js test/asset-scanner.test.js test/linter-syntax.test.js test/linter-assets.test.js test/linter-control-flow.test.js test/linter.test.js test/project.test.js test/scene-writer.test.js test/preview-server.test.js",
+    "test:dsh": "powershell -NoProfile -ExecutionPolicy Bypass -File test/dsh-tests.ps1"
   }
 }

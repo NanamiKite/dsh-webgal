@@ -1,0 +1,97 @@
+// 需要 DSH 运行时：pwsh -File test/dsh-tests.ps1
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { test } from 'node:test';
+import { ToolArgsError, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
+import { createTools } from '../tools.js';
+import { createPreviewManager } from '../src/preview-server.js';
+import { makeProject, VALID_PROJECT } from './helpers.js';
+
+const TOOLS = ['webgal_init', 'webgal_list_assets', 'webgal_lint_scene', 'webgal_write_scene', 'webgal_preview'];
+
+function mount(cwd, config = { runtimeTemplate: '' }) {
+  const registered = new Map();
+  const ctx = { workingDirectory: { ensure: async () => cwd } };
+  const preview = createPreviewManager();
+  for (const tool of createTools({ ctx, config, preview })) registered.set(tool.name, tool);
+  return { tools: registered, preview };
+}
+
+// 假 agent 让工具走 ctx.workingDirectory.ensure(exec.agent) 解析相对路径；没有 agent 时才回退到 process.cwd()。
+async function call(tools, name, args) {
+  const tool = tools.get(name);
+  const value = await tool.execute(args, { agent: {}, signal: new AbortController().signal });
+  assert.deepEqual(validateJsonSchemaValue(tool.output.schema, value, ''), [], `${name} output matches its declared schema`);
+  return { value, text: tool.output.render(args, value).map(block => block.text).join('\n') };
+}
+
+test('registers exactly the five WebGAL tools with model-facing names', t => {
+  const { tools } = mount(makeProject(t, {}));
+  assert.deepEqual([...tools.keys()], TOOLS);
+  for (const tool of tools.values()) {
+    assert.ok(tool.description.length > 40);
+    assert.equal(tool.parameters.type, 'object');
+  }
+});
+
+test('init → write → lint → list assets round trip against the session working directory', async t => {
+  const cwd = makeProject(t, {});
+  const { tools } = mount(cwd);
+  const init = await call(tools, 'webgal_init', { project_dir: 'demo', title: 'Starlight' });
+  assert.equal(path.basename(init.value.project_dir), 'demo');
+  assert.match(init.text, /Initialized .*demo\nCreated: .*game\/scene\//);
+  assert.match(init.text, /Runtime shell: none/);
+
+  const written = await call(tools, 'webgal_write_scene', { project_dir: 'demo', scene_file: 'chapter1/intro.txt', content: 'changeBg:ghost.png;\nchangeScene:nowhere.txt;\n' });
+  assert.equal(written.value.created, true);
+  assert.deepEqual(written.value.lint.diagnostics.map(d => [d.line, d.code]), [[0, 'ORPHAN_SCENE'], [1, 'ASSET_NOT_FOUND'], [2, 'SCENE_NOT_FOUND']]);
+  assert.match(written.text, /^Created game\/scene\/chapter1\/intro\.txt\n[\s\S]*ASSET_NOT_FOUND/);
+
+  const lint = await call(tools, 'webgal_lint_scene', { project_dir: 'demo', scene_file: 'chapter1/intro.txt' });
+  assert.deepEqual(lint.value.files, ['chapter1/intro.txt']);
+  assert.equal(lint.value.errors, 2);
+  assert.equal(lint.value.warnings, 1);
+  const all = await call(tools, 'webgal_lint_scene', { project_dir: 'demo' });
+  assert.deepEqual(all.value.files, ['chapter1/intro.txt', 'start.txt']);
+  assert.deepEqual([all.value.errors, all.value.warnings], [2, 1]);
+  assert.match(all.text, /chapter1\/intro\.txt:0 warning ORPHAN_SCENE/);
+
+  const assets = await call(tools, 'webgal_list_assets', { project_dir: 'demo' });
+  assert.deepEqual(assets.value.assets.map(a => `${a.dir}/${a.path}`), ['scene/chapter1/intro.txt', 'scene/start.txt']);
+  assert.match(assets.text, /scene\/ \(2\)\n  chapter1\/intro\.txt\n  start\.txt/);
+});
+
+test('list_assets attaches assets_meta.json entries and renders them briefly', async t => {
+  const cwd = makeProject(t, { ...VALID_PROJECT, 'assets_meta.json': JSON.stringify({ 'bgm/summer.mp3': { description: 'Calm theme' } }) });
+  const { tools } = mount(cwd);
+  const assets = await call(tools, 'webgal_list_assets', { project_dir: '.' });
+  assert.deepEqual(assets.value.assets.find(a => a.path === 'summer.mp3').meta, { description: 'Calm theme' });
+  assert.match(assets.text, /summer\.mp3 — \{"description":"Calm theme"\}/);
+});
+
+test('preview start/status/stop drives a reachable local server per project', async t => {
+  const cwd = makeProject(t, VALID_PROJECT);
+  const { tools, preview } = mount(cwd);
+  t.after(preview.stopAll);
+  assert.match((await call(tools, 'webgal_preview', { project_dir: '.', action: 'status' })).text, /not running/);
+  const started = await call(tools, 'webgal_preview', { project_dir: '.', action: 'start', port: 0 });
+  assert.equal(started.value.running, true);
+  assert.equal((await fetch(`${started.value.url}game/scene/start.txt`)).status, 200);
+  const again = await call(tools, 'webgal_preview', { project_dir: './', action: 'start' });
+  assert.equal(again.value.url, started.value.url);
+  assert.match((await call(tools, 'webgal_preview', { project_dir: '.', action: 'status' })).text, /Preview running at http:\/\/127\.0\.0\.1:\d+\//);
+  assert.deepEqual(await call(tools, 'webgal_preview', { project_dir: '.', action: 'stop' }), { value: { running: false }, text: 'Preview is not running.' });
+  await assert.rejects(fetch(started.value.url));
+});
+
+test('invalid arguments fail as normal tool errors before the body runs', async t => {
+  const { tools } = mount(makeProject(t, {}));
+  await assert.rejects(call(tools, 'webgal_init', {}), ToolArgsError);
+  await assert.rejects(call(tools, 'webgal_preview', { project_dir: '.', action: 'explode' }), ToolArgsError);
+  await assert.rejects(call(tools, 'webgal_preview', { project_dir: '.', action: 'start', port: 1.5 }), ToolArgsError);
+});
+
+test('a missing project is a plain error with the path in the message', async t => {
+  const { tools } = mount(makeProject(t, {}));
+  await assert.rejects(call(tools, 'webgal_lint_scene', { project_dir: 'nope' }), /Not a WebGAL project/);
+});
