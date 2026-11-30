@@ -26,11 +26,30 @@ export function resolveRequestPath(root, urlPath) {
   return existsSync(target) ? target : null;
 }
 
+/**
+ * 合并两个目录的解析器：先在工程目录找，找不到再到运行时目录找。
+ * game/ 下永远只从工程读（工程覆盖引擎自带的示例游戏），所以运行时目录里的 game/ 不可达。
+ */
+export function createMergedResolver(root, runtimeDir) {
+  return (urlPath) => {
+    const own = resolveRequestPath(root, urlPath);
+    if (own !== null) return own;
+    const normalized = path.posix.normalize('/' + (safeDecode(urlPath) ?? ''));
+    if (normalized === '/game' || normalized.startsWith('/game/')) return null;
+    return resolveRequestPath(runtimeDir, urlPath);
+  };
+}
+
+function safeDecode(urlPath) {
+  try { return decodeURIComponent(urlPath); } catch { return null; }
+}
+
 /** 处理一次静态请求：GET/HEAD 返回文件，其他方法 405，找不到或越界 404。 */
-export function createStaticHandler(root) {
+export function createStaticHandler(root, runtimeDir = null) {
+  const resolve = runtimeDir ? createMergedResolver(root, runtimeDir) : (urlPath) => resolveRequestPath(root, urlPath);
   return (req, res) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405).end(); return; }
-    const file = resolveRequestPath(root, new URL(req.url, 'http://localhost').pathname);
+    const file = resolve(new URL(req.url, 'http://localhost').pathname);
     if (file === null) { res.writeHead(404).end(); return; }
     res.writeHead(200, {
       'Content-Type': MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream',
@@ -42,15 +61,16 @@ export function createStaticHandler(root) {
   };
 }
 
-/** 启动静态服务；port 为 0 时由系统分配。 */
-export function startPreview(root, { port = DEFAULT_PORT, host = DEFAULT_HOST } = {}) {
+/** 启动静态服务；port 为 0 时由系统分配。runtimeDir 存在时与工程目录合并托管。 */
+export function startPreview(root, { port = DEFAULT_PORT, host = DEFAULT_HOST, runtimeDir = null } = {}) {
   return new Promise((resolve, reject) => {
-    const server = createServer(createStaticHandler(root));
+    const server = createServer(createStaticHandler(root, runtimeDir));
     server.once('error', reject);
     server.listen(port, host, () => {
       const actual = server.address().port;
       resolve({
         root: path.resolve(root),
+        runtimeDir: runtimeDir ? path.resolve(runtimeDir) : null,
         host,
         port: actual,
         url: `http://${host}:${actual}/`,
@@ -65,7 +85,7 @@ export function createPreviewManager() {
   const running = new Map();
   const status = root => {
     const session = running.get(root);
-    return session ? { running: true, url: session.url, port: session.port } : { running: false };
+    return session ? { running: true, url: session.url, port: session.port, runtimeDir: session.runtimeDir } : { running: false };
   };
   const stop = async root => {
     const session = running.get(root);
@@ -73,8 +93,9 @@ export function createPreviewManager() {
     return { running: false };
   };
   return {
-    async start(root, port) {
-      if (!running.has(root)) running.set(root, await startPreview(root, { port }));
+    /** runtimeDir：已安装的 WebGAL 运行时目录（可选）。给了就与工程目录合并托管。 */
+    async start(root, port, { runtimeDir = null } = {}) {
+      if (!running.has(root)) running.set(root, await startPreview(root, { port, runtimeDir }));
       return status(root);
     },
     stop,

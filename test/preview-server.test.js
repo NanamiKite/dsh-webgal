@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { test } from 'node:test';
 import { createPreviewManager, resolveRequestPath, startPreview } from '../src/preview-server.js';
@@ -46,7 +48,7 @@ test('the preview manager runs one server per project and reports status', async
   const second = await manager.start(dir, 0);
   assert.equal(first.running, true);
   assert.equal(second.url, first.url);
-  assert.deepEqual(manager.status(dir), { running: true, url: first.url, port: first.port });
+  assert.deepEqual(manager.status(dir), { running: true, url: first.url, port: first.port, runtimeDir: null });
   assert.equal((await fetch(`${first.url}game/scene/start.txt`)).status, 200);
   assert.deepEqual(await manager.stop(dir), { running: false });
   assert.deepEqual(manager.status(dir), { running: false });
@@ -56,3 +58,42 @@ test('the preview manager runs one server per project and reports status', async
   await manager.stopAll();
   assert.deepEqual(manager.status(dir), { running: false });
 });
+
+test('with a runtime dir, engine files come from the runtime while game/ always comes from the project', async t => {
+  const dir = makeProject(t, { ...VALID_PROJECT, 'game/scene/only-project.txt': ';' });
+  const runtime = makeProject(t, {
+    'index.html': '<h1>WebGAL engine</h1>',
+    'assets/main.js': 'engine()',
+    // 引擎自带的示例游戏：必须被工程的 game/ 完全遮蔽
+    'game/scene/start.txt': 'ENGINE SAMPLE',
+    'game/scene/only-runtime.txt': 'RUNTIME ONLY',
+  });
+  const session = await startPreview(dir, { port: 0, runtimeDir: runtime });
+  t.after(session.close);
+  assert.equal(session.runtimeDir, runtime);
+  assert.equal(await (await fetch(session.url)).text(), '<h1>WebGAL engine</h1>', '/ falls back to the runtime index.html');
+  assert.equal(await (await fetch(`${session.url}assets/main.js`)).text(), 'engine()');
+  assert.equal(await (await fetch(`${session.url}game/scene/start.txt`)).text(), readFileSync(path.join(dir, 'game/scene/start.txt'), 'utf8'), 'project game wins');
+  assert.equal((await fetch(`${session.url}game/scene/only-project.txt`)).status, 200);
+  assert.equal((await fetch(`${session.url}game/scene/only-runtime.txt`)).status, 404, 'runtime game/ is unreachable');
+  assert.equal((await fetch(`${session.url}nope.html`)).status, 404);
+});
+
+test('the merged resolver still refuses traversal through the runtime dir', async t => {
+  const dir = makeProject(t, VALID_PROJECT);
+  const runtime = makeProject(t, { 'index.html': 'x' });
+  const session = await startPreview(dir, { port: 0, runtimeDir: runtime });
+  t.after(session.close);
+  const c = new TcpClient();
+  const status = await rawGet(c, session.port, '/assets/..%2f..%2fpackage.json');
+  assert.equal(status, '404');
+});
+function rawGet(socket, port, rawPath) {
+  return new Promise((resolve, reject) => {
+    socket.connect(port, '127.0.0.1', () => {
+      socket.write(`GET ${rawPath} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n`);
+    });
+    socket.once('data', (chunk) => { resolve(chunk.toString().split('\r\n')[0].split(' ')[1]); socket.destroy(); });
+    socket.once('error', reject);
+  });
+}
