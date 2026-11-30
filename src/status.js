@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { scanAssetDirs } from './asset-scanner.js';
 import { lintScene } from './linter.js';
+import { readGameName } from './project.js';
 import { readStory } from './story.js';
 
 /** 面板读取的状态快照，放在工程根目录；每次工具执行后刷新。 */
@@ -11,7 +12,7 @@ export const STATUS_FILE = '.webgal-status.json';
 export const MAX_DIAGNOSTICS = 200;
 
 /**
- * 收集工程当前状态并写入 .webgal-status.json：大纲、场景列表、资源计数、lint 结果。
+ * 收集工程当前状态并写入 .webgal-status.json：大纲、场景列表、各资源目录的文件名、lint 结果。
  * preview 字段从 preview.status(root) 取真值，所以不会被后续工具调用抹掉。
  * 工程不是 WebGAL 工程（缺 game/scene）时返回 null 且不写文件。
  */
@@ -28,11 +29,11 @@ export function refreshStatus(projectDir, { preview } = {}) {
   const previewState = preview?.status(projectDir);
   const status = {
     projectDir,
-    title: story.title || path.basename(projectDir),
+    title: story.title || readGameName(projectDir) || path.basename(projectDir),
     story,
     hasStory: exists,
     scenes: lint.files,
-    assets: Object.fromEntries(Object.entries(assets).filter(([, files]) => files.length > 0).map(([dir, files]) => [dir, files.length])),
+    assets: Object.fromEntries(Object.entries(assets).filter(([, files]) => files.length > 0)),
     diagnostics: lint.diagnostics.slice(0, MAX_DIAGNOSTICS),
     diagnosticsTruncated: Math.max(0, lint.diagnostics.length - MAX_DIAGNOSTICS),
     summary: lint.summary,

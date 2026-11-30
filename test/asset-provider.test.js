@@ -75,6 +75,36 @@ test('describe lists providers and the kinds they handle', () => {
   assert.deepEqual(createAssetService().describe(), [{ id: 'placeholder', kinds: ['background', 'figure', 'bgm', 'vocal'] }]);
 });
 
+test('importFile stores uploaded bytes verbatim under the original extension and records source "upload"', async t => {
+  const dir = makeProject(t, {});
+  const service = createAssetService();
+  const bytes = Buffer.from('RIFF....wav bytes');
+  const bgm = await service.importFile(dir, { kind: 'bgm', name: 'Evening Breeze', ext: '.MP3', data: Buffer.from('id3 audio') });
+  assert.equal(bgm.path, 'bgm/evening_breeze.mp3', 'extension is lowercased, name slugified');
+  assert.equal(bgm.provider, 'upload');
+  assert.equal(readFileSync(bgm.abs, 'utf8'), 'id3 audio');
+  const vox = await service.importFile(dir, { kind: 'vocal', name: 'line01', ext: '.wav', data: bytes, description: 'Soyo, after school' });
+  assert.equal(readFileSync(vox.abs, 'utf8'), 'RIFF....wav bytes');
+  const meta = JSON.parse(readFileSync(path.join(dir, 'assets_meta.json'), 'utf8'));
+  assert.deepEqual(meta['vocal/line01.wav'], { description: 'Soyo, after school', source: 'upload' });
+  assert.deepEqual(meta['bgm/evening_breeze.mp3'], { description: '', source: 'upload' });
+});
+
+test('importFile refuses formats WebGAL cannot load, keeps existing files unless overwrite is set', async t => {
+  const dir = makeProject(t, {});
+  const service = createAssetService();
+  await assert.rejects(service.importFile(dir, { kind: 'background', name: 'x', ext: '.svg', data: Buffer.from('<svg/>') }), /"\.svg" is not a background format WebGAL can load; expected \.png, \.jpg, \.jpeg, \.webp/);
+  await assert.rejects(service.importFile(dir, { kind: 'figure', name: 'x', ext: '.mp3', data: Buffer.from('x') }), /not a figure format/);
+  await assert.rejects(service.importFile(dir, { kind: 'live2d', name: 'x', ext: '.png', data: Buffer.from('x') }), /Unsupported asset kind "live2d"/);
+  const first = await service.importFile(dir, { kind: 'figure', name: 'soyo', ext: '.png', data: Buffer.from('v1') });
+  const again = await service.importFile(dir, { kind: 'figure', name: 'soyo', ext: '.png', data: Buffer.from('v2') });
+  assert.equal(again.created, false);
+  assert.equal(readFileSync(first.abs, 'utf8'), 'v1', 'existing file is kept');
+  const forced = await service.importFile(dir, { kind: 'figure', name: 'soyo', ext: '.png', data: Buffer.from('v2'), overwrite: true });
+  assert.equal(forced.created, true);
+  assert.equal(readFileSync(first.abs, 'utf8'), 'v2');
+});
+
 test('an existing malformed assets_meta.json is reported instead of overwritten', async t => {
   const dir = makeProject(t, { ...VALID_PROJECT, 'assets_meta.json': '{ nope' });
   await assert.rejects(createAssetService().create(dir, { kind: 'bgm', name: 'x' }), /assets_meta.json is not valid/);

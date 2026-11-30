@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 /** webgal_init 必建的标准目录（其余 WebGAL 目录如 animation/video/tex 可按需添加）。 */
@@ -28,6 +28,14 @@ export function defaultConfig(title) {
     'Game_Logo:;',
     '',
   ].join('\n');
+}
+
+/** 读 game/config.txt 里的 Game_name（WebGAL 自己的标题）；文件或字段缺失时返回 null。 */
+export function readGameName(projectDir) {
+  const file = path.join(projectDir, 'game', 'config.txt');
+  if (!existsSync(file)) return null;
+  const match = readFileSync(file, 'utf8').match(/^Game_name:(.*);/m);
+  return match ? match[1].trim() || null : null;
 }
 
 /** 通过 lint 的最小入口场景。 */

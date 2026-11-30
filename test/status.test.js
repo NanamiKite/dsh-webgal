@@ -18,7 +18,10 @@ test('refreshStatus writes a snapshot with story, scenes, assets, diagnostics an
   assert.equal(status.hasStory, true);
   assert.equal(status.story.chapters[0].id, 'ch1');
   assert.deepEqual(status.scenes, ['chapter2.txt', 'orphan.txt', 'start.txt']);
-  assert.deepEqual(status.assets, { background: 1, figure: 2, bgm: 1, scene: 3, vocal: 2 });
+  assert.deepEqual(status.assets, {
+    background: ['bg/room.jpg'], figure: ['hero/figure.json', 'hero/smile.png'], bgm: ['summer.mp3'],
+    scene: ['chapter2.txt', 'orphan.txt', 'start.txt'], vocal: ['V3.ogg', 'rain.wav'],
+  });
   assert.deepEqual(status.summary, { files: 3, errors: 0, warnings: 1 });
   assert.equal(status.diagnostics[0].code, 'ORPHAN_SCENE');
   assert.equal(status.diagnosticsTruncated, 0);
@@ -26,6 +29,11 @@ test('refreshStatus writes a snapshot with story, scenes, assets, diagnostics an
   assert.match(status.updatedAt, /^\d{4}-\d{2}-\d{2}T/);
   const onDisk = JSON.parse(readFileSync(path.join(dir, '.webgal-status.json'), 'utf8'));
   assert.deepEqual(onDisk, status);
+});
+
+test('without story.json the title falls back to Game_name from config.txt', t => {
+  const dir = makeProject(t, VALID_PROJECT);
+  assert.equal(refreshStatus(dir).title, 'Test');
 });
 
 test('preview is taken from the manager, so a later tool call does not erase a running preview', t => {
@@ -62,7 +70,7 @@ test('refreshStatus on a fresh project reports an empty story and a clean lint',
   writeFileSync(path.join(dir, 'game/scene/start.txt'), 'WebGAL:Hi;\n');
   const status = refreshStatus(dir);
   assert.equal(status.hasStory, false);
-  assert.equal(status.title, path.basename(dir));
-  assert.deepEqual(status.assets, { scene: 1 });
+  assert.equal(status.title, path.basename(dir), 'no story.json and no config.txt: the directory name');
+  assert.deepEqual(status.assets, { scene: ['start.txt'] });
   assert.deepEqual(status.summary, { files: 1, errors: 0, warnings: 0 });
 });

@@ -14,6 +14,14 @@ export const ASSET_KINDS = {
 const MAX_NAME = 64;
 const slug = text => (text ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '').slice(0, MAX_NAME) || 'asset';
 
+/** 用户拖进面板的现成文件可用的扩展名（PIXI 纹理只认 png/jpg/webp；WebGAL 音频走 Howler，认 mp3/ogg/wav）。 */
+export const IMPORT_EXTS = {
+  background: ['.png', '.jpg', '.jpeg', '.webp'],
+  figure: ['.png', '.jpg', '.jpeg', '.webp'],
+  bgm: ['.mp3', '.ogg', '.wav'],
+  vocal: ['.mp3', '.ogg', '.wav'],
+};
+
 /**
  * 默认 provider：零依赖的程序化占位素材。
  * - background：按 description 猜氛围，生成竖直渐变 + 地平线光带（2560×1440）
@@ -56,6 +64,19 @@ export function createAssetService(providers = [placeholderProvider]) {
     }
   };
   const writeMeta = (projectDir, meta) => writeFileSync(assetsMetaPath(projectDir), JSON.stringify(meta, null, 2) + '\n');
+  /** 已存在且未要求覆盖时直接返回现有元数据；否则调 produce() 生成字节，tmp → rename 落盘，再把语义元数据写进 assets_meta.json。 */
+  const commit = async (projectDir, { kind, dir, rel, abs, provider, description, overwrite }, produce) => {
+    const meta = readMeta(projectDir);
+    if (existsSync(abs) && !overwrite) return { path: rel, abs, kind, dir, provider, created: false, meta: meta[rel] ?? null };
+    const { data, extraMeta = {} } = await produce();
+    mkdirSync(path.dirname(abs), { recursive: true });
+    const tmp = `${abs}.tmp`;
+    writeFileSync(tmp, data);
+    renameSync(tmp, abs);
+    meta[rel] = { description: description ?? '', source: provider, ...extraMeta };
+    writeMeta(projectDir, meta);
+    return { path: rel, abs, kind, dir, provider, created: true, meta: meta[rel] };
+  };
 
   return {
     /** 列出 provider 们能处理的 kind 与自身 id，供工具返回“可用的素材来源”。 */
@@ -65,33 +86,37 @@ export function createAssetService(providers = [placeholderProvider]) {
 
     /**
      * 生成并写入一个素材。
-     * @returns {{ path, abs, kind, dir, provider, created, meta }}；已存在且未指定 overwrite 时 created=false 且不重写
+     * @returns {{ path, abs, kind, dir, provider, created, meta }}；已存在且未指定 overwrite 时 created=false 且不重写（也不会调用 provider）
      */
     async create(projectDir, spec) {
       const kind = ASSET_KINDS[spec.kind];
       if (!kind) throw new Error(`Unsupported asset kind "${spec.kind}"; expected one of ${Object.keys(ASSET_KINDS).join(', ')}`);
       const provider = providers.find(p => (p.kinds ?? Object.keys(ASSET_KINDS)).includes(spec.kind));
       if (!provider) throw new Error(`No asset provider handles "${spec.kind}"`);
-      const name = slug(spec.name);
-      const rel = `${kind.dir}/${name}${kind.ext}`;
-      const abs = path.join(projectDir, 'game', rel);
-      if (existsSync(abs) && !spec.overwrite) {
-        const meta = readMeta(projectDir);
-        return { path: rel, abs, kind: spec.kind, dir: kind.dir, provider: provider.id, created: false, meta: meta[rel] ?? null };
-      }
-      const result = await provider.generate(spec);
-      mkdirSync(path.dirname(abs), { recursive: true });
-      const tmp = `${abs}.tmp`;
-      writeFileSync(tmp, result.data);
-      renameSync(tmp, abs);
-      const meta = readMeta(projectDir);
-      meta[rel] = {
-        description: spec.description ?? '',
-        source: provider.id,
-        ...result.meta,
-      };
-      writeMeta(projectDir, meta);
-      return { path: rel, abs, kind: spec.kind, dir: kind.dir, provider: provider.id, created: true, meta: meta[rel] };
+      const base = slug(spec.name);
+      return commit(projectDir, {
+        kind: spec.kind, dir: kind.dir, rel: `${kind.dir}/${base}${kind.ext}`, abs: path.join(projectDir, 'game', kind.dir, `${base}${kind.ext}`),
+        provider: provider.id, description: spec.description, overwrite: spec.overwrite,
+      }, async () => {
+        const result = await provider.generate(spec);
+        return { data: result.data, extraMeta: result.meta };
+      });
+    },
+
+    /**
+     * 把现成文件（面板拖进来的素材）原样写进 game/<dir>/<name><ext>，保留原扩展名与字节。
+     * @returns 与 create 同形；provider 固定为 "upload"
+     */
+    async importFile(projectDir, { kind, name, ext, data, description, overwrite }) {
+      const kindDef = ASSET_KINDS[kind];
+      if (!kindDef) throw new Error(`Unsupported asset kind "${kind}"; expected one of ${Object.keys(ASSET_KINDS).join(', ')}`);
+      const lowered = String(ext ?? '').toLowerCase();
+      if (!IMPORT_EXTS[kind].includes(lowered)) throw new Error(`"${ext}" is not a ${kind} format WebGAL can load; expected ${IMPORT_EXTS[kind].join(', ')}`);
+      const base = slug(name);
+      return commit(projectDir, {
+        kind, dir: kindDef.dir, rel: `${kindDef.dir}/${base}${lowered}`, abs: path.join(projectDir, 'game', kindDef.dir, `${base}${lowered}`),
+        provider: 'upload', description, overwrite,
+      }, () => ({ data }));
     },
 
     /** 列出工程现有素材（透传 asset-scanner，便于工具层一次调用）。 */

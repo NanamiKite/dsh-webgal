@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { lintScene } from '../src/linter.js';
-import { PROJECT_DIRS, defaultConfig, gameKey, initProject, startSceneTemplate } from '../src/project.js';
+import { PROJECT_DIRS, defaultConfig, gameKey, initProject, readGameName, startSceneTemplate } from '../src/project.js';
 import { makeProject } from './helpers.js';
 
 test('init creates the standard layout, a valid config and a lint-clean start scene', t => {
@@ -24,6 +24,13 @@ test('init is idempotent and never overwrites existing files', t => {
   assert.ok(result.created.includes('game/figure/'));
   assert.equal(readFileSync(path.join(dir, 'game/scene/start.txt'), 'utf8'), 'custom;\n');
   assert.equal(initProject(dir).created.length, 0);
+});
+
+test('readGameName returns Game_name from config.txt, else null', t => {
+  const dir = makeProject(t, { 'game/config.txt': 'Game_key:abcdef12;\nGame_name: Starlight ;\n' });
+  assert.equal(readGameName(dir), 'Starlight');
+  assert.equal(readGameName(makeProject(t, {})), null, 'no config.txt');
+  assert.equal(readGameName(makeProject(t, { 'game/config.txt': 'Game_name:;\n' })), null, 'empty name');
 });
 
 test('a runtime template is copied to the project root without touching game/', t => {
