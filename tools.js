@@ -5,6 +5,7 @@ import { lintScene } from './src/linter.js';
 import { initProject } from './src/project.js';
 import { DEFAULT_PORT } from './src/preview-server.js';
 import { writeScene } from './src/scene-writer.js';
+import { installRuntime, listRuntimes, resolveRuntimeDir } from './src/runtime.js';
 import { refreshStatus } from './src/status.js';
 import { STORY_FILE, readStory, renderStory, writeStory } from './src/story.js';
 import { MOOD_NAMES } from './src/placeholder.js';
@@ -244,28 +245,30 @@ export function createTools({ ctx, config, preview, assets }) {
 
     tool({
       name: 'webgal_preview',
-      description: 'Serve a WebGAL project directory over a local static HTTP server for browser preview. '
-        + 'The project root should hold the prebuilt WebGAL runtime (index.html) next to game/.',
+      description: 'Serve a WebGAL project over a local static HTTP server for browser preview. '
+        + 'If a WebGAL runtime is installed (webgal_runtime_install), the engine is merged with the project so the browser shows the actual game; otherwise only the project files are served.',
       parameters: {
         project_dir: PROJECT_DIR,
         action: { type: 'string', required: true, enum: ['start', 'stop', 'status'], description: 'start launches the server or returns the running one; stop shuts it down; status reports whether it is running.' },
         port: { type: 'integer', description: `Port for start; 0 picks a free port. Defaults to ${DEFAULT_PORT}.` },
+        runtime: { type: 'string', description: 'Installed runtime version to serve with, for example 4.6.7. Defaults to the newest installed.' },
       },
       output: {
         schema: {
           type: 'object', additionalProperties: false,
-          properties: { running: { type: 'boolean' }, url: { type: 'string' }, port: { type: 'integer' } },
+          properties: { running: { type: 'boolean' }, url: { type: 'string' }, port: { type: 'integer' }, runtime: { type: 'string' } },
           required: ['running'],
         },
-        render: (_args, value) => [{ type: 'text', text: value.running ? `Preview running at ${value.url} (port ${value.port})` : 'Preview is not running.' }],
+        render: (_args, value) => [{ type: 'text', text: value.running ? `Preview running at ${value.url} (port ${value.port}${value.runtime ? `, WebGAL ${value.runtime}` : ', no runtime installed: project files only'})` : 'Preview is not running.' }],
       },
       async execute(args, exec) {
         const root = await projectRoot(args.project_dir, exec);
+        const runtime = resolveRuntimeDir(config.runtimeDir, args.runtime);
         const result = args.action === 'stop' ? await preview.stop(root)
           : args.action === 'status' ? preview.status(root)
-          : await preview.start(root, args.port ?? DEFAULT_PORT);
+          : await preview.start(root, args.port ?? DEFAULT_PORT, { runtimeDir: runtime?.dir ?? null });
         refresh(root);
-        return result;
+        return { running: result.running, ...(result.url ? { url: result.url, port: result.port } : {}), ...(runtime ? { runtime: runtime.version } : {}) };
       },
     }),
 
@@ -346,6 +349,45 @@ export function createTools({ ctx, config, preview, assets }) {
         const result = await withStatus(root, () => assets.create(root, args));
         const { path: rel, kind, provider, created, meta } = result;
         return { path: rel, kind, provider, created, ...(meta ? { meta } : {}), providers: assets.describe() };
+      },
+    }),
+
+    tool({
+      name: 'webgal_runtime_install',
+      description: 'Install a prebuilt WebGAL engine web package (WebGAL-<version>-web.zip from the official GitHub releases) so webgal_preview can show the real game. '
+        + 'Installs once into the plugin runtimeDir; projects are not modified. Action "list" reports installed versions.',
+      parameters: {
+        action: { type: 'string', required: true, enum: ['install', 'list'], description: 'install unpacks a zip; list reports installed versions.' },
+        zip_path: { type: 'string', description: 'Path to WebGAL-<version>-web.zip for install. Relative paths resolve against the session working directory.' },
+        version: { type: 'string', description: 'Override the version label; otherwise parsed from the zip file name.' },
+      },
+      output: {
+        schema: {
+          type: 'object', additionalProperties: false,
+          properties: {
+            action: { type: 'string' },
+            runtime_dir: { type: 'string' },
+            version: { type: 'string' },
+            files: { type: 'integer' },
+            already_installed: { type: 'boolean' },
+            installed: { type: 'array', items: { type: 'string' } },
+          },
+          required: ['action', 'runtime_dir', 'installed'],
+        },
+        render: (_args, value) => [{
+          type: 'text',
+          text: value.action === 'list'
+            ? `Installed WebGAL runtimes in ${value.runtime_dir}: ${value.installed.length ? value.installed.join(', ') : '(none)'}`
+            : `${value.already_installed ? 'Already installed' : 'Installed'} WebGAL ${value.version}${value.files !== undefined ? ` (${value.files} files)` : ''} into ${value.runtime_dir}`,
+        }],
+      },
+      async execute(args, exec) {
+        if (args.action === 'list') return { action: 'list', runtime_dir: config.runtimeDir, installed: listRuntimes(config.runtimeDir) };
+        // zip_path 在 schema 层是可选的（list 不需要），所以缺它的 install 是业务错误而非参数错误
+        if (!args.zip_path) throw new Error('webgal_runtime_install action "install" requires zip_path');
+        const zipPath = path.resolve(await sessionCwd(exec), args.zip_path);
+        const { version, files, alreadyInstalled } = installRuntime(zipPath, config.runtimeDir, { version: args.version });
+        return { action: 'install', runtime_dir: config.runtimeDir, version, files, already_installed: alreadyInstalled, installed: listRuntimes(config.runtimeDir) };
       },
     }),
   ];

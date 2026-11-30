@@ -1,5 +1,6 @@
 // 需要 DSH 运行时：powershell -NoProfile -ExecutionPolicy Bypass -File test/dsh-tests.ps1
 import assert from 'node:assert/strict';
+import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { assertSupportedJsonSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
@@ -8,15 +9,16 @@ import { createAssetService } from '../src/asset-provider.js';
 import { createPreviewManager } from '../src/preview-server.js';
 import { makeProject, VALID_PROJECT } from './helpers.js';
 
-const TOOLS = ['webgal_init', 'webgal_list_assets', 'webgal_lint_scene', 'webgal_write_scene', 'webgal_preview', 'webgal_story', 'webgal_asset'];
+const TOOLS = ['webgal_init', 'webgal_list_assets', 'webgal_lint_scene', 'webgal_write_scene', 'webgal_preview', 'webgal_story', 'webgal_asset', 'webgal_runtime_install'];
 
 function mount(cwd, config = { runtimeTemplate: '' }) {
   const registered = new Map();
   const ctx = { workingDirectory: { ensure: async () => cwd } };
   const preview = createPreviewManager();
   const assets = createAssetService();
-  for (const definition of createTools({ ctx, config, preview, assets })) registered.set(definition.name, definition);
-  return { tools: registered, preview, assets };
+  const runtimeDir = path.join(cwd, '.runtimes');
+  for (const definition of createTools({ ctx, config: { runtimeDir, ...config }, preview, assets })) registered.set(definition.name, definition);
+  return { tools: registered, preview, assets, runtimeDir };
 }
 
 // 假 agent 让工具走 ctx.workingDirectory.ensure(exec.agent) 解析相对路径；没有 agent 时才回退到 process.cwd()。
@@ -27,7 +29,7 @@ async function call(tools, name, args) {
   return { value, text: tool.output.render(args, value).map(block => block.text).join('\n') };
 }
 
-test('registers exactly the seven WebGAL tools with schemas the registry accepts', t => {
+test('registers exactly the eight WebGAL tools with schemas the registry accepts', t => {
   const { tools } = mount(makeProject(t, {}));
   assert.deepEqual([...tools.keys()], TOOLS);
   for (const tool of tools.values()) {
@@ -64,6 +66,9 @@ test('local argument validation agrees with the DSH validator on valid and inval
     ['webgal_asset', { project_dir: '.', kind: 'background', name: 'x' }],
     ['webgal_asset', { project_dir: '.', kind: 'live2d', name: 'x' }],
     ['webgal_asset', { project_dir: '.', kind: 'bgm', name: 'x', mood: 'not-a-mood' }],
+    ['webgal_runtime_install', { action: 'list' }],
+    ['webgal_runtime_install', { action: 'install' }],
+    ['webgal_runtime_install', { action: 'install', zip_path: 'x.zip' }],
   ];
   for (const [name, args] of samples) {
     const tool = tools.get(name);
@@ -134,6 +139,51 @@ test('invalid arguments fail as ToolArgsError before the body runs', async t => 
 test('a missing project is a plain error with the path in the message', async t => {
   const { tools } = mount(makeProject(t, {}));
   await assert.rejects(call(tools, 'webgal_lint_scene', { project_dir: 'nope' }), /Not a WebGAL project/);
+});
+
+test('runtime install → preview serves the engine merged with the project; list reports versions', async t => {
+  // 用最简 zip 格式构造一个运行时包（与 runtime.test.js 的 buildZip 相同，这里内联避免测试文件互相 import）
+  const { deflateRawSync } = await import('node:zlib');
+  const buildZip = (files) => {
+    const locals = []; const centrals = []; let offset = 0;
+    const crcTable = new Int32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c; });
+    const crc32 = (buf) => { let crc = -1; for (const b of buf) crc = crcTable[(crc ^ b) & 0xff] ^ (crc >>> 8); return (crc ^ -1) >>> 0; };
+    for (const [name, content] of Object.entries(files)) {
+      const nameBuf = Buffer.from(name); const raw = Buffer.from(content); const data = deflateRawSync(raw); const crc = crc32(raw);
+      const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(8, 8); local.writeUInt32LE(crc, 14); local.writeUInt32LE(data.length, 18); local.writeUInt32LE(raw.length, 22); local.writeUInt16LE(nameBuf.length, 26);
+      locals.push(local, nameBuf, data);
+      const central = Buffer.alloc(46); central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6); central.writeUInt16LE(8, 10); central.writeUInt32LE(crc, 16); central.writeUInt32LE(data.length, 20); central.writeUInt32LE(raw.length, 24); central.writeUInt16LE(nameBuf.length, 28); central.writeUInt32LE(offset, 42);
+      centrals.push(central, nameBuf); offset += 30 + nameBuf.length + data.length;
+    }
+    const centralBuf = Buffer.concat(centrals); const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(Object.keys(files).length, 8); eocd.writeUInt16LE(Object.keys(files).length, 10); eocd.writeUInt32LE(centralBuf.length, 12); eocd.writeUInt32LE(offset, 16);
+    return Buffer.concat([...locals, centralBuf, eocd]);
+  };
+  const cwd = makeProject(t, {});
+  const { tools, preview, runtimeDir } = mount(cwd);
+  writeFileSync(path.join(cwd, 'WebGAL-4.6.7-web.zip'), buildZip({ 'index.html': '<h1>WebGAL 4.6.7</h1>', 'main.js': 'engine' }));
+
+  try {
+    assert.match((await call(tools, 'webgal_runtime_install', { action: 'list' })).text, /\(none\)/);
+    const installed = await call(tools, 'webgal_runtime_install', { action: 'install', zip_path: 'WebGAL-4.6.7-web.zip' });
+    assert.equal(installed.value.version, '4.6.7');
+    assert.equal(installed.value.files, 2);
+    assert.match(installed.text, /^Installed WebGAL 4\.6\.7 \(2 files\)/);
+    assert.deepEqual((await call(tools, 'webgal_runtime_install', { action: 'list' })).value.installed, ['4.6.7']);
+    await assert.rejects(call(tools, 'webgal_runtime_install', { action: 'install' }), /requires zip_path/);
+
+    await call(tools, 'webgal_init', { project_dir: 'demo' });
+    const started = await call(tools, 'webgal_preview', { project_dir: 'demo', action: 'start', port: 0 });
+    assert.equal(started.value.runtime, '4.6.7');
+    assert.match(started.text, /WebGAL 4\.6\.7/);
+    assert.equal(await (await fetch(started.value.url)).text(), '<h1>WebGAL 4.6.7</h1>', 'engine index.html served');
+    assert.equal((await fetch(`${started.value.url}game/scene/start.txt`)).status, 200, 'project game served');
+    assert.ok(existsSync(path.join(runtimeDir, '4.6.7', 'index.html')));
+    assert.equal(existsSync(path.join(cwd, 'demo', 'index.html')), false, 'runtime is not copied into the project');
+  } finally {
+    // 先关服务器再让 makeProject 的 after 钩子删目录，否则 Windows 下 rmSync 会遇到未释放的句柄
+    await preview.stopAll();
+  }
 });
 
 test('story outline: read is empty, write merges, read renders it back', async t => {

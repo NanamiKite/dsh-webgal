@@ -73,8 +73,8 @@ test('installRuntime unpacks a versioned runtime once and lists it', t => {
   assert.equal(second.alreadyInstalled, true);
   assert.equal(second.dir, first.dir);
   assert.deepEqual(listRuntimes(runtimeDir), ['4.6.7']);
-  assert.equal(resolveRuntimeDir(runtimeDir), first.dir);
-  assert.equal(resolveRuntimeDir(runtimeDir, '4.6.7'), first.dir);
+  assert.deepEqual(resolveRuntimeDir(runtimeDir), { dir: first.dir, version: '4.6.7' });
+  assert.deepEqual(resolveRuntimeDir(runtimeDir, '4.6.7'), { dir: first.dir, version: '4.6.7' });
   assert.equal(resolveRuntimeDir(runtimeDir, '9.9.9'), null);
   assert.equal(resolveRuntimeDir(path.join(dir, 'none'), undefined), null);
 });

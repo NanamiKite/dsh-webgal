@@ -4,5 +4,5 @@ $ErrorActionPreference = 'Stop'
 $env:ELECTRON_RUN_AS_NODE = '1'
 $node = $env:DSH_NODE_EXECUTABLE
 if (-not $node) { throw 'DSH_NODE_EXECUTABLE is not set' }
-& $node --import ./test/dsh-setup.mjs --test --test-isolation=none test/tools.test.js
+& $node --import ./test/dsh-setup.mjs --test --test-isolation=none --test-force-exit test/tools.test.js
 exit $LASTEXITCODE

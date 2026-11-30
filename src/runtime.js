@@ -107,14 +107,14 @@ export function listRuntimes(runtimeDir) {
     .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
 }
 
-/** 解析某个版本的实际目录（可能套了一层）。缺省取最新已安装版本。 */
+/** 解析某个版本的实际目录（可能套了一层）。缺省取最新已安装版本。返回 { dir, version } 或 null。 */
 export function resolveRuntimeDir(runtimeDir, version) {
   const installed = listRuntimes(runtimeDir);
   if (installed.length === 0) return null;
   const pick = version ? installed.find((v) => v === version) : installed[0];
   if (!pick) return null;
   const dir = path.join(runtimeDir, pick);
-  if (existsSync(path.join(dir, 'index.html'))) return dir;
+  if (existsSync(path.join(dir, 'index.html'))) return { dir, version: pick };
   const inner = readdirSync(dir).map((name) => path.join(dir, name)).find((p) => statSync(p).isDirectory() && existsSync(path.join(p, 'index.html')));
-  return inner ?? null;
+  return inner ? { dir: inner, version: pick } : null;
 }
