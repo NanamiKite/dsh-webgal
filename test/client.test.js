@@ -90,4 +90,5 @@ test('static review guards: theme tokens exist, layout is single-column, no tool
   assert.ok(!/gridTemplateColumns/.test(src), 'single column layout');
   assert.ok(!/action: start/.test(src), 'copy does not leak tool argument syntax');
   assert.match(src, /respectGitignore: false/, 'status file is found even when gitignored');
+  assert.match(src, /excludedPaths: \[\]/, 'search request carries every required wire field');
 });

@@ -79,8 +79,9 @@ window.__ModuleLoader__.load({
 
     /** 在会话工作区内定位状态文件并读取；返回 { status, path } 或 { none } 或 { error }。 */
     async function loadStatus(files, sessionId) {
-      // respectGitignore: false —— 生成文件常被写进 .gitignore，面板必须仍能找到它
-      const found = await files.search(sessionId, { query: STATUS_FILE, includeHidden: true, respectGitignore: false });
+      // WorkspaceFileSearchRequest 的三个字段在 wire 上都是必填（Typert 边界校验会拒绝缺字段）。
+      // respectGitignore: false —— 生成文件常被写进 .gitignore，面板必须仍能找到它。
+      const found = await files.search(sessionId, { query: STATUS_FILE, excludedPaths: [], includeHidden: true, respectGitignore: false });
       if (!found.ok) return { error: describe(found.error) };
       const hits = found.value.matches.filter((m) => m.path === STATUS_FILE || m.path.endsWith(`/${STATUS_FILE}`));
       if (hits.length === 0) return { none: true };
