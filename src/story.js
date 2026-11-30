@@ -56,7 +56,8 @@ export function readStory(projectDir) {
   }
   const violations = validateStory(parsed);
   if (violations.length > 0) throw new Error(`${STORY_FILE} is invalid: ${violations.join('; ')}`);
-  return { exists: true, story: parsed, file };
+  // 字段全部可选：缺的补成空串/空数组，调用方不必处处判空
+  return { exists: true, story: { ...emptyStory(), ...parsed }, file };
 }
 
 /**

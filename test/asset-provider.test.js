@@ -105,6 +105,21 @@ test('importFile refuses formats WebGAL cannot load, keeps existing files unless
   assert.equal(readFileSync(first.abs, 'utf8'), 'v2');
 });
 
+test('importFile with an explicit path keeps nested paths for same-name replacement and refuses escapes', async t => {
+  const dir = makeProject(t, { 'game/background/bg/room.jpg': 'old', 'assets_meta.json': JSON.stringify({ 'background/bg/room.jpg': { source: 'placeholder' } }) });
+  const service = createAssetService();
+  const kept = await service.importFile(dir, { kind: 'background', path: 'background/bg/room.jpg', ext: '.jpg', data: Buffer.from('new') });
+  assert.equal(kept.created, false, 'without overwrite the existing file is kept');
+  assert.equal(readFileSync(path.join(dir, 'game/background/bg/room.jpg'), 'utf8'), 'old');
+  const replaced = await service.importFile(dir, { kind: 'background', path: 'background/bg/room.jpg', ext: '.jpg', data: Buffer.from('final'), overwrite: true });
+  assert.equal(replaced.path, 'background/bg/room.jpg', 'nested path is preserved');
+  assert.equal(replaced.created, true);
+  assert.equal(readFileSync(path.join(dir, 'game/background/bg/room.jpg'), 'utf8'), 'final');
+  assert.equal(JSON.parse(readFileSync(path.join(dir, 'assets_meta.json'), 'utf8'))['background/bg/room.jpg'].source, 'upload', 'meta entry moves to the upload source');
+  await assert.rejects(service.importFile(dir, { kind: 'bgm', path: 'bgm/../x.mp3', ext: '.mp3', data: Buffer.from('x') }), /Invalid asset path "bgm\/\.\.\/x\.mp3"/);
+  await assert.rejects(service.importFile(dir, { kind: 'bgm', path: 'figure/x.mp3', ext: '.mp3', data: Buffer.from('x') }), /expected a file under game\/bgm\//);
+});
+
 test('an existing malformed assets_meta.json is reported instead of overwritten', async t => {
   const dir = makeProject(t, { ...VALID_PROJECT, 'assets_meta.json': '{ nope' });
   await assert.rejects(createAssetService().create(dir, { kind: 'bgm', name: 'x' }), /assets_meta.json is not valid/);

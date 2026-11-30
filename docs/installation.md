@@ -6,7 +6,7 @@
 
 **Agent**：让 DSH 执行 `plugin_manager` 的 `install_bundle`，`target` 填本仓库的绝对路径。
 
-安装后 profile 的 `package.json` 多一条 `link:` 依赖，Loader 行 `webgal` 指向 `@local/dsh-webgal`。八个工具对所有使用该 profile 的 Session 生效；浏览器半侧会在右侧边栏注册一个「WebGAL 工程」页签。
+安装后 profile 的 `package.json` 多一条 `link:` 依赖，Loader 行 `webgal` 指向 `@local/dsh-webgal`。八个工具对所有使用该 profile 的 Session 生效；浏览器半侧会在右侧边栏注册一个「WebGAL 工程」页签，Host 半侧注册一条供面板使用的 `/webgal` 命令。
 
 ## 更新代码
 
@@ -14,11 +14,12 @@
 
 ## 侧边栏面板
 
-右侧边栏的「WebGAL 工程」页签显示当前会话工作区内工程的大纲、章节、资源计数、lint 诊断和预览按钮。
+右侧边栏的「WebGAL 工程」页签是一个编辑器：编辑大纲和脚本、拖放素材、启动和嵌入横屏预览，详见 [侧边栏面板](panel.md)。这里只说它怎么找到工程、怎么刷新。
 
-- 工程定位：面板用 DSH 的 `remote.workspaceFiles.search` 在会话工作区内找 `.webgal-status.json`——每个会改动工程的工具执行后都会重写这个文件。工程可以在工作区任意深度；有多个时取路径最短的，并把路径显示在标题下方。
-- 自动刷新：面板订阅该文件的 `changes()` 流，Agent 每次调用工具后面板自动更新，不需要手动点刷新。
-- 没有工程时显示三步引导。
+- 工程定位：面板用 DSH 的 `remote.workspaceFiles.search` 在会话工作区内找 `.webgal-status.json`——每个会改动工程的工具或面板操作执行后都会重写这个文件。工程可以在工作区任意深度；有多个时取路径最短的，并把路径显示在标题下方。
+- 自动刷新：面板订阅该文件的 `changes()` 流，每次写入后面板自动更新，不需要手动点刷新。
+- 没有工程时显示创建表单，填目录和标题即可建工程。
+- 面板的写入不经过模型：它调用插件注册的 `/webgal` 命令，Host 侧与工具共用同一批函数。
 
 ## 安装 WebGAL 引擎
 
@@ -45,4 +46,4 @@ Loader 行 `webgal` 的 `config` 有两个字段：
 
 - 工具在 DSH Host 进程内运行，读写不受 Session 的文件沙箱限制。
 - 预览服务只监听 `127.0.0.1`，本机可访问。
-- 关闭插件会移除八个工具、卸载侧边栏页签并停止运行中的预览服务；已安装的引擎保留在 `runtimeDir`。
+- 关闭插件会移除八个工具和 `/webgal` 命令、卸载侧边栏页签并停止运行中的预览服务；已安装的引擎保留在 `runtimeDir`。重新打开插件后，面板会探活到预览已停，点「启动预览」即可重新起来。
