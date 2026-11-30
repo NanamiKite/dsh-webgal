@@ -5,13 +5,15 @@ import { test } from 'node:test';
 import { refreshStatus } from '../src/status.js';
 import { makeProject, VALID_PROJECT } from './helpers.js';
 
-test('refreshStatus writes a snapshot with story, scenes, assets and diagnostics', t => {
+const fakePreview = (state) => ({ status: () => state });
+
+test('refreshStatus writes a snapshot with story, scenes, assets, diagnostics and the live preview url', t => {
   const dir = makeProject(t, {
     ...VALID_PROJECT,
     'game/story.json': JSON.stringify({ title: 'Starlight', chapters: [{ id: 'ch1', scene: 'start.txt' }] }),
     'game/scene/orphan.txt': 'WebGAL:lost;\n',
   });
-  const status = refreshStatus(dir, { preview: 'http://127.0.0.1:1234/' });
+  const status = refreshStatus(dir, { preview: fakePreview({ running: true, url: 'http://127.0.0.1:1234/' }) });
   assert.equal(status.title, 'Starlight');
   assert.equal(status.hasStory, true);
   assert.equal(status.story.chapters[0].id, 'ch1');
@@ -19,9 +21,33 @@ test('refreshStatus writes a snapshot with story, scenes, assets and diagnostics
   assert.deepEqual(status.assets, { background: 1, figure: 2, bgm: 1, scene: 3, vocal: 2 });
   assert.deepEqual(status.summary, { files: 3, errors: 0, warnings: 1 });
   assert.equal(status.diagnostics[0].code, 'ORPHAN_SCENE');
+  assert.equal(status.diagnosticsTruncated, 0);
   assert.equal(status.preview, 'http://127.0.0.1:1234/');
+  assert.match(status.updatedAt, /^\d{4}-\d{2}-\d{2}T/);
   const onDisk = JSON.parse(readFileSync(path.join(dir, '.webgal-status.json'), 'utf8'));
   assert.deepEqual(onDisk, status);
+});
+
+test('preview is taken from the manager, so a later tool call does not erase a running preview', t => {
+  const dir = makeProject(t, VALID_PROJECT);
+  refreshStatus(dir, { preview: fakePreview({ running: true, url: 'http://x/' }) });
+  // 下一次工具调用（例如 webgal_asset）也传 preview manager：状态保持
+  assert.equal(refreshStatus(dir, { preview: fakePreview({ running: true, url: 'http://x/' }) }).preview, 'http://x/');
+  // 预览停了：快照如实反映
+  assert.equal(refreshStatus(dir, { preview: fakePreview({ running: false }) }).preview, null);
+  // 不传 preview manager（例如测试或其他调用方）：preview 为 null，不会误报
+  assert.equal(refreshStatus(dir).preview, null);
+});
+
+test('diagnostics are capped while summary keeps full counts', t => {
+  const dir = makeProject(t, VALID_PROJECT);
+  const lines = Array.from({ length: 300 }, (_, i) => `WebGAL:line ${i};\njumpLabel:nowhere${i};\n`).join('');
+  writeFileSync(path.join(dir, 'game/scene/big.txt'), lines);
+  const status = refreshStatus(dir);
+  assert.equal(status.diagnostics.length, 200);
+  assert.equal(status.summary.errors, 300, 'one LABEL_NOT_FOUND per jumpLabel');
+  assert.equal(status.summary.warnings, 1, 'big.txt is an orphan scene');
+  assert.equal(status.diagnosticsTruncated, 300 + 1 - 200);
 });
 
 test('refreshStatus returns null without writing for a non-project directory', t => {

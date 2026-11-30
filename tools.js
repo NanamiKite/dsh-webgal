@@ -127,10 +127,11 @@ function tool({ name, description, parameters, output, execute, concurrencySafe 
 export function createTools({ ctx, config, preview, assets }) {
   const sessionCwd = exec => (exec.agent ? ctx.workingDirectory.ensure(exec.agent, exec.signal) : process.cwd());
   const projectRoot = async (dir, exec) => path.resolve(await sessionCwd(exec), dir);
-  /** 工具改完工程后刷新面板快照；非工程目录静默跳过。 */
-  const withStatus = async (root, extra, run) => {
+  /** 工具改完工程后刷新面板快照；预览状态由 refreshStatus 从 preview manager 取真值，非工程目录静默跳过。 */
+  const refresh = root => refreshStatus(root, { preview });
+  const withStatus = async (root, run) => {
     const result = await run();
-    refreshStatus(root, typeof extra === 'function' ? extra(result) : extra);
+    refresh(root);
     return result;
   };
 
@@ -162,7 +163,7 @@ export function createTools({ ctx, config, preview, assets }) {
       },
       async execute(args, exec) {
         const root = await projectRoot(args.project_dir, exec);
-        return withStatus(root, {}, () => {
+        return withStatus(root, () => {
           const { created, runtimeTemplate } = initProject(root, { title: args.title, runtimeTemplate: config.runtimeTemplate || undefined });
           return { project_dir: root, created, runtime_template: runtimeTemplate };
         });
@@ -209,7 +210,9 @@ export function createTools({ ctx, config, preview, assets }) {
       output: { schema: LINT_SCHEMA, render: lintRender },
       concurrencySafe: true,
       async execute(args, exec) {
-        return lintValue(lintScene(await projectRoot(args.project_dir, exec), args.scene_file));
+        const root = await projectRoot(args.project_dir, exec);
+        // lint 只读，但用户常在面板上看结果，顺手刷新快照让面板与 Agent 看到同一份诊断
+        return withStatus(root, () => lintValue(lintScene(root, args.scene_file)));
       },
     }),
 
@@ -232,7 +235,7 @@ export function createTools({ ctx, config, preview, assets }) {
       },
       async execute(args, exec) {
         const root = await projectRoot(args.project_dir, exec);
-        return withStatus(root, {}, () => {
+        return withStatus(root, () => {
           const { sceneFile, created, lint } = writeScene(root, args.scene_file, args.content);
           return { scene_file: sceneFile, created, lint: lintValue(lint) };
         });
@@ -261,8 +264,7 @@ export function createTools({ ctx, config, preview, assets }) {
         const result = args.action === 'stop' ? await preview.stop(root)
           : args.action === 'status' ? preview.status(root)
           : await preview.start(root, args.port ?? DEFAULT_PORT);
-        // 把预览地址带进快照，面板据此显示「打开预览」
-        refreshStatus(root, { preview: result.running ? result.url : null });
+        refresh(root);
         return result;
       },
     }),
@@ -302,8 +304,10 @@ export function createTools({ ctx, config, preview, assets }) {
           const { exists, story, file } = readStory(root);
           return { action: 'read', exists, file: path.relative(root, file).split(path.sep).join('/'), outline: renderStory(story), ...(exists ? { story } : {}) };
         }
-        const story = writeStory(root, args.patch);
-        return { action: 'write', exists: true, file: STORY_FILE, outline: renderStory(story), story };
+        return withStatus(root, () => {
+          const story = writeStory(root, args.patch);
+          return { action: 'write', exists: true, file: STORY_FILE, outline: renderStory(story), story };
+        });
       },
     }),
 
@@ -339,7 +343,7 @@ export function createTools({ ctx, config, preview, assets }) {
       },
       async execute(args, exec) {
         const root = await projectRoot(args.project_dir, exec);
-        const result = await withStatus(root, {}, () => assets.create(root, args));
+        const result = await withStatus(root, () => assets.create(root, args));
         const { path: rel, kind, provider, created, meta } = result;
         return { path: rel, kind, provider, created, ...(meta ? { meta } : {}), providers: assets.describe() };
       },
