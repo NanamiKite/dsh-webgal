@@ -3,7 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "WebGAL visual novel toolchain for DeepSeek Harness agents: project init, deterministic three-layer script lint, asset listing, and local preview.",
+  "description": "WebGAL visual novel toolchain for DeepSeek Harness agents: project init, story outline, deterministic three-layer script lint, procedural assets, and local preview.",
+  "license": "GPL-3.0-or-later",
   "exports": {
     ".": "./index.js",
     "./locale/*.json": "./locale/*.json",
