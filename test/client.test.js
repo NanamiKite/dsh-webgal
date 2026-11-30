@@ -80,3 +80,14 @@ test('the panel renders localized loading and no-project states through React', 
   assert.match(renderToStaticMarkup(React.createElement(Panel, { sessionId: 's', files, locale: 'zh-CN' })), /正在读取工程状态/);
   assert.match(renderToStaticMarkup(React.createElement(Panel, { sessionId: 's', files, locale: 'en' })), /Reading project status/);
 });
+
+test('static review guards: theme tokens exist, layout is single-column, no tool-parameter syntax in copy', () => {
+  const src = readFileSync(SOURCE, 'utf8');
+  // 只用宿主 design-platform.css 里真实存在的 token（已逐一核实），不再有 danger/warning/accent 等不存在的名字
+  const used = [...new Set([...src.matchAll(/var\((--dsw-alias-[a-z0-9-]+)\)/g)].map((m) => m[1]))];
+  for (const token of used) assert.ok(/--dsw-alias-(state-error-primary|state-warn-label|button-primary-fill|button-primary-hover|label-on-color|border-l1|label-secondary|label-tertiary|interactive-bg-hover)$/.test(token), `unexpected token ${token}`);
+  assert.ok(!/--dsw-alias-color-/.test(src), 'no made-up --dsw-alias-color-* names');
+  assert.ok(!/gridTemplateColumns/.test(src), 'single column layout');
+  assert.ok(!/action: start/.test(src), 'copy does not leak tool argument syntax');
+  assert.match(src, /respectGitignore: false/, 'status file is found even when gitignored');
+});
