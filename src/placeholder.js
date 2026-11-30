@@ -157,6 +157,7 @@ export const MOODS = {
   sea:        { top: '#3a7ab0', bottom: '#1a3a5a', horizon: 0.55, glow: '#9fd0e8' },
   city:       { top: '#2a2f45', bottom: '#121526', horizon: 0.65, glow: '#6a5acd' },
   dark:       { top: '#141414', bottom: '#000000', horizon: null, glow: null },
+  neutral:    { top: '#4a5568', bottom: '#2d3748', horizon: 0.6, glow: '#718096' },
 };
 
 /** 天气与场所优先于时段：\"a rainy night\" 更该是雨，而不是夜。 */
@@ -166,16 +167,16 @@ const KEYWORDS = [
   [['forest', 'wood', '林', '森'], 'forest'],
   [['sea', 'ocean', 'beach', '海', '滩'], 'sea'],
   [['city', 'street', 'urban', '城', '街'], 'city'],
-  [['indoor', 'room', 'cafe', 'classroom', 'school', 'office', '室内', '房', '咖啡', '教室', '办公室', '礼堂', '图书馆'], 'indoor'],
+  [['indoor', 'interior', 'room', 'cafe', 'classroom', 'school', 'office', '室内', '房', '咖啡', '教室', '办公室', '礼堂', '图书馆'], 'indoor'],
   [['sunset', 'dusk', '黄昏', '夕阳', '傍晚'], 'sunset'],
   [['night', 'midnight', '夜', '深夜'], 'night'],
   [['dark', 'black', 'darkness', '黑', '暗'], 'dark'],
   [['day', 'morning', 'noon', '白', '晨', '午'], 'day'],
 ];
 
-/** 根据文本描述猜氛围；猜不到时返回 neutral。 */
+/** 根据文本描述猜氛围；猜不到时返回 neutral。比较前把字母去重音并转小写，所以 café / cafe 都能命中。 */
 export function guessMood(text) {
-  const lower = (text ?? '').toLowerCase();
+  const lower = (text ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
   for (const [words, mood] of KEYWORDS) {
     if (words.some(w => lower.includes(w))) return mood;
   }

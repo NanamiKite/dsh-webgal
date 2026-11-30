@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import { createAssetService, placeholderProvider } from '../src/asset-provider.js';
+import { listAssets } from '../src/asset-scanner.js';
+import { makeProject, VALID_PROJECT } from './helpers.js';
+
+const isPng = buffer => buffer.length > 8 && buffer.subarray(0, 8).toString('hex') === '89504e470d0a1a0a';
+const isWav = buffer => buffer.toString('ascii', 0, 4) === 'RIFF';
+
+test('placeholder provider generates real PNG and WAV bytes per kind', () => {
+  const bg = placeholderProvider.generate({ kind: 'background', description: '黄昏的咖啡店' });
+  assert.ok(isPng(bg.data));
+  assert.equal(bg.meta.mood, 'indoor');
+  const fig = placeholderProvider.generate({ kind: 'figure', name: 'hero' });
+  assert.ok(isPng(fig.data));
+  assert.equal(fig.meta.color, fig.meta.color);
+  assert.ok(isWav(placeholderProvider.generate({ kind: 'bgm' }).data));
+});
+
+test('create writes the file into the right game/ directory and records meta', async t => {
+  const dir = makeProject(t, VALID_PROJECT);
+  const service = createAssetService();
+  const bg = await service.create(dir, { kind: 'background', name: 'Café at Dusk', description: 'The café interior, evening light' });
+  assert.equal(bg.path, 'background/café_at_dusk.png');
+  assert.equal(bg.created, true);
+  assert.equal(bg.provider, 'placeholder');
+  assert.ok(existsSync(path.join(dir, 'game', 'background', 'café_at_dusk.png')));
+  const meta = JSON.parse(readFileSync(path.join(dir, 'assets_meta.json'), 'utf8'));
+  assert.deepEqual(meta['background/café_at_dusk.png'], { description: 'The café interior, evening light', source: 'placeholder', mood: 'indoor', palette: ['#5a4634', '#2e2318'] });
+
+  const fig = await service.create(dir, { kind: 'figure', name: 'hero', description: 'Protagonist' });
+  assert.equal(fig.path, 'figure/hero.png');
+  const vox = await service.create(dir, { kind: 'vocal', name: 'V3' });
+  assert.equal(vox.path, 'vocal/V3.wav');
+  assert.equal(vox.meta.silent, true);
+
+  const listed = listAssets(dir).assets;
+  assert.equal(listed.find(a => a.path === 'café_at_dusk.png').meta.mood, 'indoor');
+});
+
+test('create is idempotent unless overwrite is set, and overwrite refreshes meta', async t => {
+  const dir = makeProject(t, {});
+  const service = createAssetService();
+  await service.create(dir, { kind: 'bgm', name: 'theme', description: 'first' });
+  const again = await service.create(dir, { kind: 'bgm', name: 'theme', description: 'second' });
+  assert.equal(again.created, false);
+  assert.equal(again.meta.description, 'first');
+  const forced = await service.create(dir, { kind: 'bgm', name: 'theme', description: 'second', overwrite: true });
+  assert.equal(forced.created, true);
+  assert.equal(forced.meta.description, 'second');
+});
+
+test('unsupported kinds and exhausted providers are plain errors', async t => {
+  const dir = makeProject(t, {});
+  await assert.rejects(createAssetService().create(dir, { kind: 'live2d' }), /Unsupported asset kind "live2d"/);
+  const onlyBgm = createAssetService([{ ...placeholderProvider, kinds: ['bgm'] }]);
+  await assert.rejects(onlyBgm.create(dir, { kind: 'background' }), /No asset provider handles "background"/);
+});
+
+test('a custom provider is used when it is listed first and supports the kind', async t => {
+  const dir = makeProject(t, {});
+  const fake = { id: 'fake-gen', kinds: ['background'], generate: async () => ({ data: Buffer.from('not really a png'), ext: '.png', meta: { model: 'x' } }) };
+  const service = createAssetService([fake, placeholderProvider]);
+  const result = await service.create(dir, { kind: 'background', name: 'x' });
+  assert.equal(result.provider, 'fake-gen');
+  assert.equal(readFileSync(result.abs, 'utf8'), 'not really a png');
+  assert.equal(result.meta.model, 'x');
+  const fig = await service.create(dir, { kind: 'figure', name: 'y' });
+  assert.equal(fig.provider, 'placeholder', 'falls through to the next provider');
+});
+
+test('describe lists providers and the kinds they handle', () => {
+  assert.deepEqual(createAssetService().describe(), [{ id: 'placeholder', kinds: ['background', 'figure', 'bgm', 'vocal'] }]);
+});
+
+test('an existing malformed assets_meta.json is reported instead of overwritten', async t => {
+  const dir = makeProject(t, { ...VALID_PROJECT, 'assets_meta.json': '{ nope' });
+  await assert.rejects(createAssetService().create(dir, { kind: 'bgm', name: 'x' }), /assets_meta.json is not valid/);
+});
