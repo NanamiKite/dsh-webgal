@@ -1,10 +1,15 @@
 import path from 'node:path';
-import { defineTool } from '@deepseek-ai/dsh-tools';
+import { ArgsError, validateArgs } from './src/args.js';
 import { listAssets } from './src/asset-scanner.js';
 import { lintScene } from './src/linter.js';
 import { initProject } from './src/project.js';
 import { DEFAULT_PORT } from './src/preview-server.js';
 import { writeScene } from './src/scene-writer.js';
+
+/**
+ * 不 import 任何 @deepseek-ai/* 包：链接安装的本地 bundle 从自身目录解析裸包名，找不到 DSH 安装目录里的包。
+ * 这里按 ctx.tools.register 接受的 ToolDefinition 形状直接构造，参数校验由 src/args.js 承担。
+ */
 
 /** 渲染到模型面前的诊断/资源条目上限；完整值仍在规范化输出里。 */
 const MAX_RENDERED = 200;
@@ -18,26 +23,28 @@ const PROJECT_DIR = {
 const DIAGNOSTIC = {
   type: 'object', additionalProperties: false,
   properties: {
-    file: { type: 'string', required: true },
-    line: { type: 'integer', required: true },
-    severity: { type: 'string', required: true, enum: ['error', 'warning'] },
-    code: { type: 'string', required: true },
-    message: { type: 'string', required: true },
+    file: { type: 'string' },
+    line: { type: 'integer' },
+    severity: { type: 'string', enum: ['error', 'warning'] },
+    code: { type: 'string' },
+    message: { type: 'string' },
   },
+  required: ['file', 'line', 'severity', 'code', 'message'],
 };
 
-const LINT_OUTPUT = {
-  schema: {
-    type: 'object', additionalProperties: false,
-    properties: {
-      files: { type: 'array', required: true, items: { type: 'string' } },
-      errors: { type: 'integer', required: true },
-      warnings: { type: 'integer', required: true },
-      diagnostics: { type: 'array', required: true, items: DIAGNOSTIC },
-    },
+const LINT_SCHEMA = {
+  type: 'object', additionalProperties: false,
+  properties: {
+    files: { type: 'array', items: { type: 'string' } },
+    errors: { type: 'integer' },
+    warnings: { type: 'integer' },
+    diagnostics: { type: 'array', items: DIAGNOSTIC },
   },
-  render: (_args, value) => [{ type: 'text', text: renderLint(value) }],
+  required: ['files', 'errors', 'warnings', 'diagnostics'],
 };
+
+const lintRender = (_args, lint) => [{ type: 'text', text: renderLint(lint) }];
+const lintValue = lint => ({ files: lint.files, errors: lint.summary.errors, warnings: lint.summary.warnings, diagnostics: lint.diagnostics });
 
 function renderLint(lint) {
   if (lint.diagnostics.length === 0) return `No issues found in ${lint.files.length} scene file(s).`;
@@ -66,6 +73,35 @@ function renderAssets(assets) {
 
 const truncate = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
+/** 参数用 `required: true` 标注必填，编译成原生 JSON Schema 的对象级 required 数组。 */
+function compileParameters(spec) {
+  const properties = {};
+  const required = [];
+  for (const [key, { required: isRequired, ...node }] of Object.entries(spec)) {
+    properties[key] = node;
+    if (isRequired === true) required.push(key);
+  }
+  return { type: 'object', properties, ...(required.length > 0 ? { required } : {}) };
+}
+
+/** 构造 ToolDefinition：执行前先按 parameters 校验参数。 */
+function tool({ name, description, parameters, output, execute, concurrencySafe = false }) {
+  const schema = compileParameters(parameters);
+  const valid = args => validateArgs(schema, args).length === 0;
+  return {
+    name,
+    description,
+    parameters: schema,
+    output: { schema: output.schema, render: output.render },
+    isConcurrencySafe: args => concurrencySafe && valid(args),
+    async execute(args, exec) {
+      const violations = validateArgs(schema, args);
+      if (violations.length > 0) throw new ArgsError(violations);
+      return execute(args, exec);
+    },
+  };
+}
+
 /**
  * 五个 WebGAL 工具的定义。核心逻辑都在 src/ 的纯函数里，这里只负责参数校验、工作目录解析和输出渲染。
  * @param deps.ctx 插件上下文（tools、workingDirectory）
@@ -75,10 +111,9 @@ const truncate = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}�
 export function createTools({ ctx, config, preview }) {
   const sessionCwd = exec => (exec.agent ? ctx.workingDirectory.ensure(exec.agent, exec.signal) : process.cwd());
   const projectRoot = async (dir, exec) => path.resolve(await sessionCwd(exec), dir);
-  const lintValue = lint => ({ files: lint.files, errors: lint.summary.errors, warnings: lint.summary.warnings, diagnostics: lint.diagnostics });
 
   return [
-    defineTool({
+    tool({
       name: 'webgal_init',
       description: 'Create the WebGAL visual novel project layout at a directory: game/config.txt, game/scene/start.txt, '
         + 'game/background, game/figure, game/bgm and game/vocal. Existing files are never overwritten, so calling it again is safe. '
@@ -91,10 +126,11 @@ export function createTools({ ctx, config, preview }) {
         schema: {
           type: 'object', additionalProperties: false,
           properties: {
-            project_dir: { type: 'string', required: true },
-            created: { type: 'array', required: true, items: { type: 'string' } },
-            runtime_template: { oneOf: [{ type: 'string' }, { type: 'null' }], required: true },
+            project_dir: { type: 'string' },
+            created: { type: 'array', items: { type: 'string' } },
+            runtime_template: { oneOf: [{ type: 'string' }, { type: 'null' }] },
           },
+          required: ['project_dir', 'created', 'runtime_template'],
         },
         render: (_args, value) => [{
           type: 'text',
@@ -109,7 +145,7 @@ export function createTools({ ctx, config, preview }) {
       },
     }),
 
-    defineTool({
+    tool({
       name: 'webgal_list_assets',
       description: 'List the files that really exist under a WebGAL project\'s game/ subdirectories (background, figure, bgm, vocal, scene, …) '
         + 'so scripts only reference real assets. Entries of an optional assets_meta.json in the project root are attached as meta.',
@@ -119,20 +155,25 @@ export function createTools({ ctx, config, preview }) {
           type: 'object', additionalProperties: false,
           properties: {
             assets: {
-              type: 'array', required: true,
-              items: { type: 'object', additionalProperties: false, properties: { dir: { type: 'string', required: true }, path: { type: 'string', required: true }, meta: { type: 'json' } } },
+              type: 'array',
+              items: {
+                type: 'object', additionalProperties: false,
+                properties: { dir: { type: 'string' }, path: { type: 'string' }, meta: {} },
+                required: ['dir', 'path'],
+              },
             },
           },
+          required: ['assets'],
         },
         render: (_args, value) => [{ type: 'text', text: renderAssets(value.assets) }],
       },
-      isConcurrencySafe: () => true,
+      concurrencySafe: true,
       async execute(args, exec) {
         return listAssets(await projectRoot(args.project_dir, exec));
       },
     }),
 
-    defineTool({
+    tool({
       name: 'webgal_lint_scene',
       description: 'Run deterministic static checks on WebGAL scene scripts and report every issue with file and line: '
         + 'syntax (Markdown residue, malformed commands), asset references (ASSET_NOT_FOUND), and control flow '
@@ -141,14 +182,14 @@ export function createTools({ ctx, config, preview }) {
         project_dir: PROJECT_DIR,
         scene_file: { type: 'string', description: 'One scene under game/scene, for example start.txt or chapter1/intro.txt. Omit to lint every scene.' },
       },
-      output: LINT_OUTPUT,
-      isConcurrencySafe: () => true,
+      output: { schema: LINT_SCHEMA, render: lintRender },
+      concurrencySafe: true,
       async execute(args, exec) {
         return lintValue(lintScene(await projectRoot(args.project_dir, exec), args.scene_file));
       },
     }),
 
-    defineTool({
+    tool({
       name: 'webgal_write_scene',
       description: 'Write a WebGAL scene script to game/scene/<scene_file> and lint it in the same call. '
         + 'The result says whether the file was created or overwritten and lists every diagnostic, so a broken script is visible immediately.',
@@ -160,11 +201,8 @@ export function createTools({ ctx, config, preview }) {
       output: {
         schema: {
           type: 'object', additionalProperties: false,
-          properties: {
-            scene_file: { type: 'string', required: true },
-            created: { type: 'boolean', required: true },
-            lint: LINT_OUTPUT.schema,
-          },
+          properties: { scene_file: { type: 'string' }, created: { type: 'boolean' }, lint: LINT_SCHEMA },
+          required: ['scene_file', 'created', 'lint'],
         },
         render: (_args, value) => [{ type: 'text', text: `${value.created ? 'Created' : 'Overwrote'} game/scene/${value.scene_file}\n${renderLint(value.lint)}` }],
       },
@@ -174,7 +212,7 @@ export function createTools({ ctx, config, preview }) {
       },
     }),
 
-    defineTool({
+    tool({
       name: 'webgal_preview',
       description: 'Serve a WebGAL project directory over a local static HTTP server for browser preview. '
         + 'The project root should hold the prebuilt WebGAL runtime (index.html) next to game/.',
@@ -186,7 +224,8 @@ export function createTools({ ctx, config, preview }) {
       output: {
         schema: {
           type: 'object', additionalProperties: false,
-          properties: { running: { type: 'boolean', required: true }, url: { type: 'string' }, port: { type: 'integer' } },
+          properties: { running: { type: 'boolean' }, url: { type: 'string' }, port: { type: 'integer' } },
+          required: ['running'],
         },
         render: (_args, value) => [{ type: 'text', text: value.running ? `Preview running at ${value.url} (port ${value.port})` : 'Preview is not running.' }],
       },

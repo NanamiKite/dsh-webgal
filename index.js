@@ -1,5 +1,4 @@
 /** Host half of the WebGAL toolchain bundle: registers the five model-facing tools. */
-import z from '@deepseek-ai/schemastery';
 import { createTools } from './tools.js';
 import { createPreviewManager } from './src/preview-server.js';
 
@@ -8,12 +7,9 @@ export const name = 'webgal';
 
 export const inject = ['tools', 'workingDirectory'];
 
-export const Config = z.object({
-  runtimeTemplate: z.string().description('Directory of a prebuilt WebGAL runtime (index.html and assets). webgal_init copies it into new projects; empty disables.').default(''),
-});
-
-export function apply(ctx, config) {
+/** 不声明 Config schema：行配置原样传入，runtimeTemplate 缺省为空。 */
+export function apply(ctx, config = {}) {
   const preview = createPreviewManager();
   ctx.effect(() => () => preview.stopAll(), 'webgal preview servers');
-  for (const tool of createTools({ ctx, config, preview })) ctx.tools.register(tool);
+  for (const definition of createTools({ ctx, config: { runtimeTemplate: config.runtimeTemplate ?? '' }, preview })) ctx.tools.register(definition);
 }

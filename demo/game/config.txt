@@ -1,0 +1,5 @@
+Game_name:x;
+Game_key:fd0c5087;
+Title_img:;
+Title_bgm:;
+Game_Logo:;

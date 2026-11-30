@@ -1,8 +1,8 @@
-// 需要 DSH 运行时：pwsh -File test/dsh-tests.ps1
+// 需要 DSH 运行时：powershell -NoProfile -ExecutionPolicy Bypass -File test/dsh-tests.ps1
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { test } from 'node:test';
-import { ToolArgsError, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
+import { assertSupportedJsonSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import { createTools } from '../tools.js';
 import { createPreviewManager } from '../src/preview-server.js';
 import { makeProject, VALID_PROJECT } from './helpers.js';
@@ -13,7 +13,7 @@ function mount(cwd, config = { runtimeTemplate: '' }) {
   const registered = new Map();
   const ctx = { workingDirectory: { ensure: async () => cwd } };
   const preview = createPreviewManager();
-  for (const tool of createTools({ ctx, config, preview })) registered.set(tool.name, tool);
+  for (const definition of createTools({ ctx, config, preview })) registered.set(definition.name, definition);
   return { tools: registered, preview };
 }
 
@@ -25,12 +25,43 @@ async function call(tools, name, args) {
   return { value, text: tool.output.render(args, value).map(block => block.text).join('\n') };
 }
 
-test('registers exactly the five WebGAL tools with model-facing names', t => {
+test('registers exactly the five WebGAL tools with schemas the registry accepts', t => {
   const { tools } = mount(makeProject(t, {}));
   assert.deepEqual([...tools.keys()], TOOLS);
   for (const tool of tools.values()) {
     assert.ok(tool.description.length > 40);
-    assert.equal(tool.parameters.type, 'object');
+    assert.doesNotThrow(() => assertSupportedJsonSchema(tool.parameters), `${tool.name} parameters`);
+    assert.doesNotThrow(() => assertSupportedJsonSchema(tool.output.schema), `${tool.name} output`);
+    assert.equal(typeof tool.output.render, 'function');
+  }
+  assert.deepEqual(tools.get('webgal_init').parameters.required, ['project_dir']);
+  assert.deepEqual(tools.get('webgal_preview').parameters.required, ['project_dir', 'action']);
+  assert.equal(tools.get('webgal_lint_scene').parameters.properties.scene_file.type, 'string');
+  assert.ok(!('required' in tools.get('webgal_lint_scene').parameters.properties), 'optional parameters stay optional');
+});
+
+test('local argument validation agrees with the DSH validator on valid and invalid samples', async t => {
+  const { tools, preview } = mount(makeProject(t, {}));
+  t.after(preview.stopAll);
+  const samples = [
+    ['webgal_init', { project_dir: 'demo', title: 'x' }],
+    ['webgal_init', { project_dir: 'demo' }],
+    ['webgal_init', {}],
+    ['webgal_init', { project_dir: 42 }],
+    ['webgal_init', { project_dir: 'demo', extra: true }],
+    ['webgal_preview', { project_dir: '.', action: 'status', port: 0 }],
+    ['webgal_preview', { project_dir: '.', action: 'explode' }],
+    ['webgal_preview', { project_dir: '.', action: 'start', port: 1.5 }],
+    ['webgal_preview', { project_dir: '.', action: 'start', port: '8080' }],
+    ['webgal_lint_scene', { project_dir: '.', scene_file: 'start.txt' }],
+    ['webgal_write_scene', { project_dir: '.', scene_file: 'a.txt' }],
+  ];
+  for (const [name, args] of samples) {
+    const tool = tools.get(name);
+    // 只比较“是否被参数校验拒绝”：参数合法时函数体仍可能因工程不存在等原因抛普通 Error
+    const rejectedByArgs = await tool.execute(args, { agent: {}, signal: new AbortController().signal }).then(() => false, error => error.name === 'ToolArgsError');
+    const dshValid = validateJsonSchemaValue(tool.parameters, args, '').length === 0;
+    assert.equal(!rejectedByArgs, dshValid, `${name} ${JSON.stringify(args)}: local rejected=${rejectedByArgs} dshValid=${dshValid}`);
   }
 });
 
@@ -84,11 +115,11 @@ test('preview start/status/stop drives a reachable local server per project', as
   await assert.rejects(fetch(started.value.url));
 });
 
-test('invalid arguments fail as normal tool errors before the body runs', async t => {
+test('invalid arguments fail as ToolArgsError before the body runs', async t => {
   const { tools } = mount(makeProject(t, {}));
-  await assert.rejects(call(tools, 'webgal_init', {}), ToolArgsError);
-  await assert.rejects(call(tools, 'webgal_preview', { project_dir: '.', action: 'explode' }), ToolArgsError);
-  await assert.rejects(call(tools, 'webgal_preview', { project_dir: '.', action: 'start', port: 1.5 }), ToolArgsError);
+  for (const [name, args] of [['webgal_init', {}], ['webgal_preview', { project_dir: '.', action: 'explode' }], ['webgal_preview', { project_dir: '.', action: 'start', port: 1.5 }]]) {
+    await assert.rejects(call(tools, name, args), error => error.name === 'ToolArgsError' && /invalid arguments/.test(error.message));
+  }
 });
 
 test('a missing project is a plain error with the path in the message', async t => {
