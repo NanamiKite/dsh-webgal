@@ -56,7 +56,7 @@ window.__ModuleLoader__.load({
         error: '错误', warning: '警告',
         more: (n) => `还有 ${n} 条，完整列表见 Agent 输出。`,
         branch: '分支', unwritten: '未写', lastUpdated: '最后更新',
-        playFrom: '从此幕试玩', startFrom: (scene) => `从 ${scene} 开始`, reloadFromStart: '从头重新加载',
+        playFrom: '从此幕试玩', startFrom: (scene) => `从 ${scene} 开始`, reloadFromStart: '从头重新加载', syncConnected: '已连接 · ▶ 直接跳幕',
         newChapter: '新建章节', newScene: '新建场景', sceneNameHint: '文件名，如 chapter3.txt', invalidSceneName: '文件名只能是字母、数字、_ 和 -，会自动补 .txt',
         editCharacter: (name) => `编辑人物 ${name}`,
         lines: (n) => `${n} 行`, emptyScene: '空',
@@ -108,7 +108,7 @@ window.__ModuleLoader__.load({
         error: 'error', warning: 'warning',
         more: (n) => `${n} more; see the agent output for the full list.`,
         branch: 'Branch', unwritten: 'unwritten', lastUpdated: 'Updated',
-        playFrom: 'Play from this scene', startFrom: (scene) => `from ${scene}`, reloadFromStart: 'Reload from the start',
+        playFrom: 'Play from this scene', startFrom: (scene) => `from ${scene}`, reloadFromStart: 'Reload from the start', syncConnected: 'Connected · ▶ jumps in place',
         newChapter: 'New chapter', newScene: 'New scene', sceneNameHint: 'File name, e.g. chapter3.txt', invalidSceneName: 'Use letters, digits, _ and - only; ".txt" is added for you',
         editCharacter: (name) => `Edit character ${name}`,
         lines: (n) => `${n} lines`, emptyScene: 'empty',
@@ -1084,12 +1084,15 @@ window.__ModuleLoader__.load({
         const updated = s.updatedAt ? new Date(s.updatedAt) : null;
 
         /** 预览动作：命令返回时 Host 已重写状态文件，立刻重读——不等 watch 流，顶栏按钮才会同步切到「运行中」。
-         *  scene 给出时钉住开场场景（「从此幕试玩」）：Host 让预览服务把 start.txt 的请求改回 changeScene:<scene>;，磁盘文件不动。 */
-        const runPreview = (action, scene) => guarded(async () => {
+         *  start+scene：钉住开场场景（预览服务对 start.txt 的请求改回 changeScene），用于预览页还没打开时；jump：预览页已连上编辑器同步，
+         *  直接推 preview.command.sync-scene，不重载画面、不改磁盘。面板只在需要重载时递增 frameKey。 */
+        const runPreview = (action, scene, { reload = true } = {}) => guarded(async () => {
           await bridge.run({ a: 'preview', dir, action, ...(scene ? { scene } : {}) });
-          setFrameKey((k) => k + 1);
+          if (reload) setFrameKey((k) => k + 1);
           await load(true);
         });
+        /** 从此幕试玩：预览页已连上 → jump（画面不动）；没连上（没启动 / 页面没开）→ 钉住开场并重载画面。 */
+        const playFrom = (scene) => (s.previewSync ? runPreview('jump', scene, { reload: false }) : runPreview('start', scene));
         /** 打开脚本编辑：已有文件读原文，没有的用模板；chapterId 记住“这个场景还没登记到大纲”。 */
         const openScript = (scene, { jumpLine, chapterId, title } = {}) => guarded(async () => {
           let text = t.template(title ?? scene);
@@ -1175,11 +1178,12 @@ window.__ModuleLoader__.load({
           React.createElement(IconButton, { label: updated ? `${t.refresh} · ${updating ? t.updating : `${t.lastUpdated} ${updated.toLocaleTimeString()}`}` : t.refresh, className: updating ? 'webgal-spin' : undefined, onClick: () => load(true) }, ICONS.refresh));
 
         // ── 概览区块 ─────────────────────────────────────────────────────────────────
-        // 钉住了开场场景时标题旁挂一枚胶囊提示，重新加载按钮改为「从头重新加载」（顺带解除钉住）
+        // 钉住了开场场景（预览页还没连上时的兜底）标题旁挂一枚胶囊提示，重新加载按钮改为「从头重新加载」（顺带解除钉住）。
+        // 编辑器同步已连上时 ▶ 走 WebSocket 跳幕，不钉不重载，只显示「已连接」。
         const previewCard = s.preview
           ? React.createElement(Card, { title: s.previewRuntime ? `WebGAL ${s.previewRuntime}` : 'WebGAL',
               actions: React.createElement('div', { style: style.row },
-                s.previewScene && Chip(`▶ ${t.startFrom(s.previewScene)}`),
+                s.previewScene ? Chip(`▶ ${t.startFrom(s.previewScene)}`) : (s.previewSync && Chip(t.syncConnected)),
                 s.previewScene
                   ? React.createElement(IconButton, { label: t.reloadFromStart, onClick: () => runPreview('start') }, ICONS.refresh)
                   : React.createElement(IconButton, { label: t.reloadFrame, onClick: () => setFrameKey((k) => k + 1) }, ICONS.refresh),
@@ -1210,7 +1214,7 @@ window.__ModuleLoader__.load({
                   : Chip(label);
               });
               return React.createElement(Row, { key: ch.id, title: t.openScene(scene), onClick: () => openChapter(ch), trailing: '→', highlighted: highlight === ch.id, style: { alignItems: 'flex-start' },
-                  actions: React.createElement(IconButton, { label: t.playFrom, disabled: busy, onClick: stopPropagation(() => runPreview('start', scene)) }, ICONS.play) },
+                  actions: React.createElement(IconButton, { label: t.playFrom, disabled: busy, onClick: stopPropagation(() => playFrom(scene)) }, ICONS.play) },
                 React.createElement('div', { style: { flex: 1, minWidth: 0 } },
                   React.createElement('div', { style: style.row },
                     React.createElement('strong', { style: { color: T.accent, ...style.ellipsis } }, ch.title || ch.id),
@@ -1220,7 +1224,7 @@ window.__ModuleLoader__.load({
                   branches.length > 0 && React.createElement('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 } }, branches)));
             });
         const chapterCard = React.createElement(Card, { title: `${t.chapters} · ${chapters.length}`, actions: React.createElement(IconButton, { label: t.newChapter, onClick: () => switchTab('outline', { addChapter: true }) }, ICONS.plus) }, chapterRows);
-        const otherCard = React.createElement(OtherScenesCard, { t, scenes: otherScenes, lines: s.sceneLines, issues, busy, onOpen: (scene) => openScript(scene), onPlay: (scene) => runPreview('start', scene), onCreate: createScene });
+        const otherCard = React.createElement(OtherScenesCard, { t, scenes: otherScenes, lines: s.sceneLines, issues, busy, onOpen: (scene) => openScript(scene), onPlay: playFrom, onCreate: createScene });
         const figureFiles = new Set(assetFiles('figure'));
         // 人物卡片：行可点 → 大纲页并滚到该条目；标题栏 + → 大纲页追加一条空人物并聚焦
         const characterRows = characters.length === 0

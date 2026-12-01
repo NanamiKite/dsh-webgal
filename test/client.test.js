@@ -94,7 +94,7 @@ const RUNNING = {
   scenes: ['chapter1.txt', 'start.txt'], sceneLines: { 'chapter1.txt': 24, 'start.txt': 0 }, assets: { background: ['sunset_sky.jpg'], figure: ['anon.png', 'soyo.png'], scene: ['chapter1.txt', 'start.txt'] }, assetSources: { 'background/sunset_sky.jpg': 'placeholder' },
   assetDescriptions: { 'background/sunset_sky.jpg': 'OpenGameArt 的黄昏天空' }, assetRefs: { 'background/sunset_sky.jpg': 2 },
   diagnostics: [{ file: 'chapter1.txt', line: 3, severity: 'error', code: 'ASSET_NOT_FOUND', message: 'missing' }], diagnosticsTruncated: 0,
-  summary: { files: 2, errors: 1, warnings: 0 }, preview: 'http://127.0.0.1:7904/', previewRuntime: '4.6.7', previewScene: 'chapter2.txt', updatedAt: '2026-12-01T00:00:00.000Z',
+  summary: { files: 2, errors: 1, warnings: 0 }, preview: 'http://127.0.0.1:7904/', previewRuntime: '4.6.7', previewScene: null, previewSync: true, updatedAt: '2026-12-01T00:00:00.000Z',
 };
 
 test('the overview shows one compact top bar: lint pill, running preview as ● :port + stop, tabs, refresh', () => {
@@ -130,10 +130,11 @@ test('the overview renders the game frame, diagnostics, chapter rows, orphan sce
   assert.match(html, /<span title="1 个错误, 0 个警告" aria-label="1 个错误, 0 个警告" style="[^"]*state-error-primary/, 'a red dot carries the lint counts for the file');
   assert.match(html, /title="新建章节"/);
   assert.match(html, /title="新建场景"/);
-  // 钉住开场场景：预览卡片挂提示胶囊，重新加载变成「从头重新加载」
-  assert.match(html, /▶ 从 chapter2\.txt 开始/);
-  assert.match(html, /title="从头重新加载"/);
-  assert.doesNotMatch(html, /title="重新加载游戏画面"/);
+  // 页面已连上编辑器同步：预览卡片挂「已连接」胶囊，▶ 走 WebSocket 跳幕（不钉、不重载），重新加载按钮保持普通语义
+  assert.match(html, /已连接 · ▶ 直接跳幕/, 'a connected page shows the sync chip');
+  assert.doesNotMatch(html, /▶ 从 chapter2\.txt 开始|title="从头重新加载"/, 'nothing is pinned while the page is connected');
+  assert.match(html, /title="重新加载游戏画面"/);
+  assert.doesNotMatch(html, /title="从此幕试玩" disabled=""/, '▶ is enabled when idle');
   assert.doesNotMatch(html, /<li/, 'lists are row cards, not bullets');
   // 没登记到大纲的场景文件（start.txt）单独一块，照样能点进脚本编辑
   assert.match(html, /其他场景 · 1/);
@@ -167,7 +168,7 @@ test('the overview renders the game frame, diagnostics, chapter rows, orphan sce
 });
 
 test('without a running preview the top bar offers start, thumbnails and audio fall back to disabled placeholders', () => {
-  const status = { ...RUNNING, preview: null, previewRuntime: null, sceneLines: undefined, summary: { files: 2, errors: 0, warnings: 1 }, assets: { ...RUNNING.assets, bgm: ['summer.mp3'] }, assetSources: { ...RUNNING.assetSources, 'bgm/summer.mp3': 'placeholder' }, assetRefs: { 'bgm/summer.mp3': 0 }, diagnostics: [], updatedAt: null };
+  const status = { ...RUNNING, preview: null, previewRuntime: null, previewSync: false, sceneLines: undefined, summary: { files: 2, errors: 0, warnings: 1 }, assets: { ...RUNNING.assets, bgm: ['summer.mp3'] }, assetSources: { ...RUNNING.assetSources, 'bgm/summer.mp3': 'placeholder' }, assetRefs: { 'bgm/summer.mp3': 0 }, diagnostics: [], updatedAt: null };
   const html = renderLoaded(status, { 0: { status, path: 'examples/ansugar/.webgal-status.json' } });
   assert.match(html, /启动预览/);
   assert.match(html, /<svg[^>]*>.*?M3 8\.5l3 3 7-7.*?<\/svg>0<\/span>/, 'zero errors render as a green ✓ 0');
@@ -364,7 +365,8 @@ test('static review guards: theme tokens exist, one grid only in the wide branch
   assert.match(src, /\{ type: 'file', receiptId: uploaded\.value\.receiptId \}/);
   assert.match(src, /commands\.execute\(sessionId, /);
   assert.match(src, /\{ a: 'asset', dir, kind, delete: rel \}/, 'asset deletion goes through the same command channel');
-  assert.match(src, /\{ a: 'preview', dir, action, \.\.\.\(scene \? \{ scene \} : \{\}\) \}/, 'play-from-here pins the start scene through the preview command; disk is never edited');
+  assert.match(src, /\{ a: 'preview', dir, action, \.\.\.\(scene \? \{ scene \} : \{\}\) \}/, 'preview actions go through the command channel; disk is never edited');
+  assert.match(src, /const playFrom = \(scene\) => \(s\.previewSync \? runPreview\('jump', scene, \{ reload: false \}\) : runPreview\('start', scene\)\);/, 'connected page → WebSocket jump without reload; otherwise pin start.txt');
   assert.match(src, /\{ a: 'write', dir, scene, content: '' \}/, 'new scenes are created empty through the write channel');
   // 音频：同一时间只放一条（模块级 currentAudio），播放中是 ■ 停止态 + 进度条
   assert.match(src, /if \(currentAudio\.el && currentAudio\.el !== el\) currentAudio\.el\.pause\(\);/, 'starting a clip stops the previous one');
