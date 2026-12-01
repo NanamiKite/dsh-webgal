@@ -257,8 +257,15 @@ window.__ModuleLoader__.load({
     const ICON_BUTTON = { width: 28, height: 28, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none', borderRadius: 6, border: 'none', padding: 0 };
     const THUMB = { width: 40, height: 40, borderRadius: 6, background: T.card, flex: 'none', objectFit: 'cover' };
 
-    /** 吸顶栏：负外边距吃掉根容器的内边距，钉在滚动容器顶部；根容器圆角 12，栏的顶角跟着圆。 */
-    const BAR = { position: 'sticky', top: 0, zIndex: 2, display: 'flex', alignItems: 'center', gap: 6, margin: '-12px -12px 10px', padding: '8px 12px', minWidth: 0, background: T.card, borderBottom: `1px solid ${T.border}`, borderRadius: '12px 12px 0 0' };
+    /**
+     * 吸顶栏：宿主的 .tabBody 是 overflow:hidden 的 flex 列，不滚动，面板自己管滚动——根容器是 flex 列，
+     * 顶栏在上、主区（flex:1; min-height:0; overflow-y:auto）在下。栏放在主区里用 sticky 钉在滚动口顶部；
+     * 负的左右外边距吃掉主区的 12px 内边距让它通栏，自己的 8px 12px 内边距再和下方卡片左缘对齐。
+     * 上方不能有负外边距（sticky 约束的是 margin box，否则会留出一条缝），所以主区没有上内边距。
+     * 根容器圆角 12，栏的顶角跟着圆。
+     */
+    const BAR = { position: 'sticky', top: 0, zIndex: 2, display: 'flex', alignItems: 'center', gap: 6, margin: '0 -12px 10px', padding: '8px 12px', minWidth: 0, background: T.card, borderBottom: `1px solid ${T.border}`, borderRadius: '12px 12px 0 0' };
+    const MAIN = { flex: '1 1 auto', minWidth: 0, minHeight: 0, overflowY: 'auto', padding: '0 12px 12px' };
 
     function Button({ primary, onClick, disabled, title, children }) {
       const [hover, setHover] = useState(false);
@@ -413,7 +420,17 @@ window.__ModuleLoader__.load({
 
     /** 预览服务提供的素材 URL（game/ 由工程目录托管）；服务没跑时为 null，缩略图与试听退回禁用态。 */
     const assetUrl = (baseUrl, rel) => (baseUrl ? `${baseUrl}game/${rel.split('/').map(encodeURIComponent).join('/')}` : null);
+    /** 大纲里的 figure 引用（"soyo.png" / "figure/soyo.png" / "game/figure/soyo.png"）→ 与 figure 资源区同形的 "<dir>/<file>" 相对路径。 */
+    const figureRel = (ref) => `figure/${String(ref).replace(/^game\//, '').replace(/^figure\//, '')}`;
     const leaveWhenOutside = (setOver) => (e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOver(false); };
+
+    /** 人物行的立绘缩略图：路径与 figure 资源区完全一致（figure/<file> → game/figure/<file>）；文件不存在或加载失败就退回显示路径文本。 */
+    function FigureThumb({ url, name }) {
+      const [failed, setFailed] = useState(false);
+      return url && !failed
+        ? React.createElement('img', { src: url, alt: '', title: name, loading: 'lazy', style: { ...THUMB, width: 24, height: 24, borderRadius: 4 }, onError: () => setFailed(true) })
+        : Code(name);
+    }
 
     /**
      * 已有素材条目：浅灰实底、无虚线边框；拖文件到条目上 = 同名替换（路径不变，剧本引用不断）；
@@ -683,14 +700,14 @@ window.__ModuleLoader__.load({
 
       let content;
       if (state.phase === 'loading') {
-        content = React.createElement('p', { style: { fontSize: 13, color: T.label2, padding: 12, margin: 0 } }, t.loading);
+        content = React.createElement('p', { style: { fontSize: 13, color: T.label2, padding: '12px 0', margin: 0 } }, t.loading);
       } else if (state.none) {
         content = React.createElement(CreateProject, { t, busy, create: (dirName, title) => guarded(async () => {
           await bridge.run({ a: 'init', dir: dirName, ...(title ? { title } : {}) });
           await load(true); // 状态文件刚被创建，不一定触发 watch，主动重读
         }) });
       } else if (state.error) {
-        content = React.createElement('p', { style: { fontSize: 13, padding: 12, margin: 0, color: T.danger } }, t.readFailed + state.error);
+        content = React.createElement('p', { style: { fontSize: 13, padding: '12px 0', margin: 0, color: T.danger } }, t.readFailed + state.error);
       } else {
         const s = state.status;
         const story = s.story ?? {};
@@ -826,16 +843,18 @@ window.__ModuleLoader__.load({
               otherScenes.map((scene) => React.createElement(Row, { key: scene, title: t.openScene(scene), onClick: () => openScript(scene), trailing: '→' },
                 Code(scene, { color: T.accent }))))
           : null;
+        const figureFiles = new Set(assetFiles('figure'));
         const characterRows = characters.length === 0
           ? React.createElement('span', { style: style.muted }, '—')
-          : characters.map((c) => React.createElement(Row, { key: c.id },
-              React.createElement('strong', { style: { ...style.ellipsis, flex: 'none' } }, c.name || c.id),
-              c.name ? Code(c.id) : null,
-              c.role && React.createElement('span', { style: { ...style.muted, ...style.ellipsis } }, c.role),
-              React.createElement('span', { style: { flex: 1 } }),
-              c.figure && (assetUrl(s.preview, c.figure)
-                ? React.createElement('img', { src: assetUrl(s.preview, c.figure), alt: '', loading: 'lazy', style: { ...THUMB, width: 24, height: 24, borderRadius: 4 } })
-                : Code(c.figure))));
+          : characters.map((c) => {
+              const rel = c.figure ? figureRel(c.figure) : null;
+              return React.createElement(Row, { key: c.id },
+                React.createElement('strong', { style: { ...style.ellipsis, flex: 'none' } }, c.name || c.id),
+                c.name ? Code(c.id) : null,
+                c.role && React.createElement('span', { style: { ...style.muted, ...style.ellipsis } }, c.role),
+                React.createElement('span', { style: { flex: 1 } }),
+                rel && React.createElement(FigureThumb, { name: c.figure, url: figureFiles.has(rel.slice('figure/'.length)) ? assetUrl(s.preview, rel) : null }));
+            });
         const chapterCard = React.createElement(Card, { title: `${t.chapters} · ${chapters.length}` }, chapterRows);
         const characterCard = React.createElement(Card, { title: `${t.characters} · ${characters.length}` }, characterRows);
         const assetsCard = React.createElement(Card, { title: t.assets },
@@ -869,7 +888,10 @@ window.__ModuleLoader__.load({
 
       // 刷新中的旋转动画：inline style 写不了 @keyframes，整个面板只挂这一条
       const KEYFRAMES = React.createElement('style', { key: 'webgal-style' }, '@keyframes webgal-spin{to{transform:rotate(360deg)}}.webgal-spin{animation:webgal-spin 1s linear infinite}');
-      return React.createElement('div', { ref: rootRef, style: { padding: 12, fontSize: 13, lineHeight: 1.5, minWidth: 0, background: T.canvas, borderRadius: 12 } }, KEYFRAMES, content);
+      // 根容器填满宿主的 .tabBody（flex 列、overflow hidden、不滚动）：顶栏固定，主区自己滚
+      return React.createElement('div', { ref: rootRef, style: { display: 'flex', flexDirection: 'column', flex: '1 1 auto', minWidth: 0, minHeight: 0, fontSize: 13, lineHeight: 1.5, background: T.canvas, borderRadius: 12 } },
+        KEYFRAMES,
+        React.createElement('div', { style: MAIN }, content));
     }
 
     return {

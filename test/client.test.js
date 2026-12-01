@@ -90,8 +90,8 @@ test('the panel renders localized loading and no-project states through React', 
 });
 
 const RUNNING = {
-  title: '爱素糖', story: { title: '爱素糖', characters: [{ id: 'soyo', name: '祥子' }], chapters: [{ id: 'ch1', title: '放学后', scene: 'chapter1.txt', branches: [{ label: '去天台', to: 'ch2' }] }, { id: 'ch2', title: '文化祭', scene: '' }] },
-  scenes: ['chapter1.txt', 'start.txt'], assets: { background: ['sunset_sky.jpg'], scene: ['chapter1.txt', 'start.txt'] }, assetSources: { 'background/sunset_sky.jpg': 'placeholder' },
+  title: '爱素糖', story: { title: '爱素糖', characters: [{ id: 'soyo', name: '祥子', figure: 'soyo.png' }, { id: 'anon', name: '爱音', figure: 'figure/anon.png' }, { id: 'ghost', name: '幻影', figure: 'missing.png' }], chapters: [{ id: 'ch1', title: '放学后', scene: 'chapter1.txt', branches: [{ label: '去天台', to: 'ch2' }] }, { id: 'ch2', title: '文化祭', scene: '' }] },
+  scenes: ['chapter1.txt', 'start.txt'], assets: { background: ['sunset_sky.jpg'], figure: ['anon.png', 'soyo.png'], scene: ['chapter1.txt', 'start.txt'] }, assetSources: { 'background/sunset_sky.jpg': 'placeholder' },
   diagnostics: [{ file: 'chapter1.txt', line: 3, severity: 'error', code: 'ASSET_NOT_FOUND', message: 'missing' }], diagnosticsTruncated: 0,
   summary: { files: 2, errors: 1, warnings: 0 }, preview: 'http://127.0.0.1:7904/', previewRuntime: '4.6.7', updatedAt: '2026-12-01T00:00:00.000Z',
 };
@@ -125,12 +125,22 @@ test('the overview renders the game frame, diagnostics, chapter rows, orphan sce
   assert.match(html, /其他场景 · 1/);
   assert.match(html, /title="打开脚本 start\.txt"[\s\S]*?<code[^>]*>start\.txt</);
   // 资源区：空的分类居中一句拖拽提示；有文件的分类只在标题栏给一个 +，条目是替换目标
-  assert.equal((html.match(/拖到这里，或点击选择文件/g) ?? []).length, 3, 'one drag hint per empty kind only');
+  assert.equal((html.match(/拖到这里，或点击选择文件/g) ?? []).length, 2, 'one drag hint per empty kind only (bgm, vocal)');
   assert.match(html, /title="添加文件 · background"/);
+  assert.match(html, /title="添加文件 · figure"/);
   assert.match(html, /sunset_sky\.jpg/);
   assert.match(html, />占位</, 'placeholder assets carry an amber badge');
   assert.match(html, /title="拖到这里替换: background\/sunset_sky\.jpg"/, 'existing assets are drop targets for same-name replacement');
   assert.match(html, /src="http:\/\/127\.0\.0\.1:7904\/game\/background\/sunset_sky\.jpg"/, 'image assets show a thumbnail served by the preview');
+  // 人物行立绘：无论大纲写的是 "soyo.png" 还是 "figure/anon.png"，都走与 figure 资源区相同的 game/figure/<file> 路径；文件不在 figure/ 下就显示路径文本而不是裂图
+  assert.equal((html.match(/src="http:\/\/127\.0\.0\.1:7904\/game\/figure\/soyo\.png"/g) ?? []).length, 2, 'figure zone and character row share one URL');
+  assert.match(html, /src="http:\/\/127\.0\.0\.1:7904\/game\/figure\/anon\.png"/);
+  assert.doesNotMatch(html, /game\/soyo\.png|game\/figure\/figure\//, 'bare and prefixed references never double a path segment');
+  assert.match(html, /<code[^>]*>missing\.png</, 'an unknown figure falls back to its path text');
+  // 布局：根容器填满宿主 tab body 成 flex 列，顶栏固定，主区自己滚动
+  assert.match(html, /display:flex;flex-direction:column;flex:1 1 auto;min-width:0;min-height:0;/, 'root is a flex column filling the host tab body');
+  assert.match(html, /flex:1 1 auto;min-width:0;min-height:0;overflow-y:auto;padding:0 12px 12px/, 'main area is the scroll container');
+  assert.match(html, /position:sticky;top:0;[^"]*margin:0 -12px 10px;padding:8px 12px/, 'bar sticks to the scroll area and keeps 12px side padding');
   assert.doesNotMatch(html, /grid-template-columns/, 'narrow container stays single-column (width unmeasured)');
 });
 
@@ -245,6 +255,8 @@ test('static review guards: theme tokens exist, one grid only in the wide branch
   assert.match(src, /const runPreview = [\s\S]*?await load\(true\);/, 'preview actions reload the status themselves');
   assert.ok(!/setNotice\(\{ kind: 'ok'/.test(src), 'successes never render a banner');
   for (const removed of ['noPreview', 'clean:', 'noticeOk', 'needsFix']) assert.ok(!src.includes(removed), `${removed} copy removed`);
+  assert.match(src, /const figureRel = \(ref\) => `figure\//, 'character figures go through the same figure/<file> path as the asset zone');
+  assert.match(src, /const MAIN = \{ flex: '1 1 auto', minWidth: 0, minHeight: 0, overflowY: 'auto', padding: '0 12px 12px' \}/, 'main area scrolls under the fixed bar');
   // 写入通道：命令行 + 文件回执附件（dsh-commands CommandSubmitAttachment 的 file 变体）
   assert.match(src, /`\/webgal \$\{JSON\.stringify\(req\)\}`/);
   assert.match(src, /\{ type: 'file', receiptId: uploaded\.value\.receiptId \}/);
