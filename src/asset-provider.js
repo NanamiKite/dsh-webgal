@@ -32,8 +32,8 @@ export function rewriteAssetReferences(projectDir, from, to) {
       const m = /^(\s*)([A-Za-z]+)\s*:\s*([^;\n]*?)(\s+-[^;\n]*)?;(.*)$/.exec(line);
       if (!m || !ASSET_COMMANDS[m[2]]) return line;
       if (normalizeSceneRef(m[3], ASSET_COMMANDS[m[2]]) !== from) return line;
-      // 引用写法保持原样：原来带目录前缀（changeFigure:figure/x.png 或 bgm:bgm/x）就写新路径，
-      // 原来是裸文件名（bgm:x.mp3）或只带子目录（changeBg:bg/room.jpg）就只替换文件名部分
+      // 引用写法保持原样：原引用带目录前缀（changeFigure:figure/x.png 或 bgm:bgm/x）就写新路径，
+      // 原引用是裸文件名（bgm:x.mp3）或只带子目录（changeBg:bg/room.jpg）就只替换文件名部分
       const written = m[3].trim().replace(/^\.\//, '').replace(/^game\//, '');
       const dirPrefix = `${ASSET_COMMANDS[m[2]]}/`;
       const replacement = written.startsWith(dirPrefix) ? to : written.includes('/') ? `${written.slice(0, written.lastIndexOf('/') + 1)}${to.slice(to.lastIndexOf('/') + 1)}` : to.slice(to.lastIndexOf('/') + 1);

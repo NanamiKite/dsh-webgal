@@ -66,4 +66,4 @@
 
 - `choose` 的目标以 `.txt` 结尾按场景文件处理，否则按当前文件内的 `label` 处理。
 - 场景目标缺 `.txt` 时按补全后的名字查找（语法层同时给出 `SCENE_EXT_REQUIRED`）。
-- 缺少 `start.txt` 时只报 `START_SCENE_MISSING`，不再给每个场景加孤立警告。
+- 缺少 `start.txt` 时只报 `START_SCENE_MISSING`，不给每个场景加孤立警告。
