@@ -252,23 +252,24 @@ export function createTools({ ctx, config, preview, assets }) {
         action: { type: 'string', required: true, enum: ['start', 'stop', 'status'], description: 'start launches the server or returns the running one; stop shuts it down; status reports whether it is running.' },
         port: { type: 'integer', description: `Port for start; 0 picks a free port. Defaults to ${DEFAULT_PORT}.` },
         runtime: { type: 'string', description: 'Installed runtime version to serve with, for example 4.6.7. Defaults to the newest installed.' },
+        scene: { type: 'string', description: 'Scene file to open the preview at, for example chapter2.txt. The server answers requests for start.txt with changeScene:<scene>; until the next start without scene. The file on disk is never modified.' },
       },
       output: {
         schema: {
           type: 'object', additionalProperties: false,
-          properties: { running: { type: 'boolean' }, url: { type: 'string' }, port: { type: 'integer' }, runtime: { type: 'string' } },
+          properties: { running: { type: 'boolean' }, url: { type: 'string' }, port: { type: 'integer' }, runtime: { type: 'string' }, scene: { type: 'string' } },
           required: ['running'],
         },
-        render: (_args, value) => [{ type: 'text', text: value.running ? `Preview running at ${value.url} (port ${value.port}${value.runtime ? `, WebGAL ${value.runtime}` : ', no runtime installed: project files only'})` : 'Preview is not running.' }],
+        render: (_args, value) => [{ type: 'text', text: value.running ? `Preview running at ${value.url} (port ${value.port}${value.runtime ? `, WebGAL ${value.runtime}` : ', no runtime installed: project files only'}${value.scene ? `, starting from ${value.scene}` : ''})` : 'Preview is not running.' }],
       },
       async execute(args, exec) {
         const root = await projectRoot(args.project_dir, exec);
         const runtime = resolveRuntimeDir(config.runtimeDir, args.runtime);
         const result = args.action === 'stop' ? await preview.stop(root)
           : args.action === 'status' ? preview.status(root)
-          : await preview.start(root, args.port ?? DEFAULT_PORT, { runtimeDir: runtime?.dir ?? null, runtimeVersion: runtime?.version ?? null });
+          : await preview.start(root, args.port ?? DEFAULT_PORT, { runtimeDir: runtime?.dir ?? null, runtimeVersion: runtime?.version ?? null, startScene: args.scene ?? null });
         refresh(root);
-        return { running: result.running, ...(result.url ? { url: result.url, port: result.port } : {}), ...(runtime ? { runtime: runtime.version } : {}) };
+        return { running: result.running, ...(result.url ? { url: result.url, port: result.port } : {}), ...(runtime ? { runtime: runtime.version } : {}), ...(result.startScene ? { scene: result.startScene } : {}) };
       },
     }),
 

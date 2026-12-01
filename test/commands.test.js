@@ -154,6 +154,22 @@ test('preview start, restart and stop drive the same manager as the tool', async
   assert.equal(readStatus(root).preview, null);
 });
 
+test('preview with a scene pins the entry scene for the panel\'s "play from here" without editing start.txt', async t => {
+  const { root, run } = setup(t);
+  materialize(root, VALID_PROJECT);
+  const startFile = path.join(root, 'game/scene/start.txt');
+  const real = readFileSync(startFile, 'utf8');
+  const started = await run({ a: 'preview', dir: 'game-project', port: 0, scene: 'chapter2.txt' });
+  assert.match(started.text, /\(WebGAL [^)]*\), starting from chapter2\.txt\./);
+  const url = started.text.match(/running at (\S+)/)[1];
+  assert.equal(await (await fetch(`${url}game/scene/start.txt`)).text(), 'changeScene:chapter2.txt;');
+  assert.equal(readStatus(root).previewScene, 'chapter2.txt', 'snapshot carries the pinned scene');
+  assert.equal(readFileSync(startFile, 'utf8'), real, 'disk untouched');
+  const plain = await run({ a: 'preview', dir: 'game-project', port: 0 });
+  assert.doesNotMatch(plain.text, /starting from/);
+  assert.equal(readStatus(root).previewScene, null, 'a plain start unpins');
+});
+
 test('write refuses to clobber a scene the agent changed after the panel opened it, unless forced', async t => {
   const { root, run } = setup(t);
   materialize(root, VALID_PROJECT);

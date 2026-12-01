@@ -28,16 +28,23 @@ export function refreshStatus(projectDir, { preview } = {}) {
   const { exists, story } = readStory(projectDir);
   const assets = scanAssetDirs(projectDir);
   const previewState = preview?.status(projectDir);
-  const sceneHash = (scene) => hashText(readFileSync(path.join(projectDir, 'game', 'scene', scene), 'utf8'));
+  // 每个脚本读一次：指纹（面板判断“我打开/编辑期间 Agent 是否改过文件”）+ 行数（空文件为 0，面板显示「n 行」/「空」）
+  const sceneHashes = {};
+  const sceneLines = {};
+  for (const scene of lint.files) {
+    const text = readFileSync(path.join(projectDir, 'game', 'scene', scene), 'utf8');
+    sceneHashes[scene] = hashText(text);
+    sceneLines[scene] = text === '' ? 0 : text.replace(/\n$/, '').split('\n').length;
+  }
   const status = {
     projectDir,
     title: story.title || readGameName(projectDir) || path.basename(projectDir),
     story,
     hasStory: exists,
-    // 面板用这两个指纹判断“我打开/编辑期间 Agent 是否改过文件”
     storyHash: exists ? hashText(JSON.stringify(story)) : null,
     scenes: lint.files,
-    sceneHashes: Object.fromEntries(lint.files.map((scene) => [scene, sceneHash(scene)])),
+    sceneHashes,
+    sceneLines,
     assets: Object.fromEntries(Object.entries(assets).filter(([, files]) => files.length > 0)),
     // 资源来源（assets_meta.json 的 source）：占位素材卡片可被拖放替换
     assetSources: Object.fromEntries(listAssets(projectDir).assets.flatMap((a) => (a.meta?.source ? [[`${a.dir}/${a.path}`, a.meta.source]] : []))),
@@ -46,6 +53,8 @@ export function refreshStatus(projectDir, { preview } = {}) {
     summary: lint.summary,
     preview: previewState?.running ? previewState.url : null,
     previewRuntime: previewState?.running ? previewState.runtime ?? null : null,
+    // 「从此幕试玩」钉住的开场场景（预览服务对 start.txt 的请求改回 changeScene），null 表示从头开始
+    previewScene: previewState?.running ? previewState.startScene ?? null : null,
     updatedAt: new Date().toISOString(),
   };
   writeFileSync(path.join(projectDir, STATUS_FILE), JSON.stringify(status, null, 2) + '\n');
