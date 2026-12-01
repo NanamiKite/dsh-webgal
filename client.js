@@ -1602,7 +1602,7 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
     const graphPalette = (dark) => GRAPH_COLORS[dark ? 'dark' : 'light'];
     const graphDots = (P) => ({ background: `radial-gradient(${P.dot} 0.8px, transparent 0.9px) 0 0 / 12px 12px ${P.canvas}` });
     const GRAPH_HEIGHT = 280;
-    const DRAG_THRESHOLD = 5;
+    const DRAG_THRESHOLD = 6;
     const ZOOM_MIN = 0.2;
     const ZOOM_MAX = 3;
     const clampZoom = (scale) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, scale));
@@ -1797,33 +1797,51 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
         el.addEventListener('wheel', onWheel, { passive: false });
         return () => el.removeEventListener('wheel', onWheel);
       }, []);
+      // 手势状态机：pointerdown → pending（只记起点，绝不更新 translate）→ 位移超过 6px 才进入 drag 并捕获指针。
+      // 捕获只绑在常驻的视口容器（d.el = e.currentTarget）上，绝不绑在 e.target（▶ 按钮只在 hover 时存在，绑它会让释放永远找不到目标）。
+      // 结束统一走 finishDrag：视口的 pointerup、window 上的 pointerup / mouseup / pointercancel / blur 都会调用它（预览 iframe 抢焦点、
+      // 鼠标移出窗口松手时视口收不到 up），move 阶段发现主键已松开（buttons === 0）也自愈——不存在「松手后节点还粘着鼠标」的状态
+      const releaseRef = useRef(null);
+      useEffect(() => () => { releaseRef.current?.(); releaseRef.current = null; }, []);
+      const releaseCapture = (id) => {
+        const el = viewportRef.current;
+        if (el && id !== undefined && el.hasPointerCapture?.(id)) el.releasePointerCapture(id);
+      };
+      const finishDrag = (e) => {
+        const d = dragRef.current;
+        dragRef.current = null;
+        setDragging(false);
+        releaseCapture(d?.id ?? e?.pointerId);
+        releaseRef.current?.();
+        releaseRef.current = null;
+        // movedRef 不在这里清：拖拽结束时的 pointerup 不该激活节点；下一次 pointerdown 会清零
+      };
       const onPointerDown = (e) => {
-        // 任何按键的按下都先复位手势状态：上一次拖拽若没收到 pointerup（在窗口外松手），也不会把节点永久锁成「拖过」
+        // 非左键、或落在标了 data-no-pan 的控件（节点上的 ▶）上：不开始手势
+        if (e.button !== 0 || e.target?.closest?.('[data-no-pan="true"]')) return;
         movedRef.current = false;
         setDragging(false);
-        if (e.button !== 0) return;
-        // 按下时不捕获指针、不 preventDefault：捕获会把手势里的 click / pointerup 重定向到视口，节点就点不开了；
-        // 越过 5px 阈值真正开始拖动时再捕获（之后在预览 iframe 上方松手也能收到 pointerup）
         dragRef.current = { x: e.clientX, y: e.clientY, ox: viewRef.current.x, oy: viewRef.current.y, moved: false, id: e.pointerId, el: e.currentTarget };
+        // 按下时不捕获、不 preventDefault（捕获会把手势里的 click / pointerup 重定向到视口，节点就点不开了）；
+        // 但 window 级的兜底监听现在就挂上，丢在窗口外的松手也能结束手势
+        const end = (ev) => finishDrag(ev);
+        const events = ['pointerup', 'mouseup', 'pointercancel', 'blur'];
+        for (const type of events) window.addEventListener(type, end);
+        releaseRef.current = () => { for (const type of events) window.removeEventListener(type, end); };
       };
       const onPointerMove = (e) => {
         const d = dragRef.current;
         if (!d) return;
+        // 主键已经松开（up 事件丢在了 iframe / 窗口外）：立刻复位，绝不让 hover 移动变成幽灵拖拽
+        if (e.buttons === 0) { finishDrag(e); return; }
         const dx = e.clientX - d.x;
         const dy = e.clientY - d.y;
-        // 5px 阈值：没超过就还是点击，不进入拖拽态
+        // 6px 死区：没超过就还是点击 / pending，不更新 translate
         if (!d.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
         if (!d.moved) { d.moved = true; movedRef.current = true; setDragging(true); interactedRef.current = true; d.el.setPointerCapture?.(d.id); }
         setView((v) => ({ ...v, x: d.ox + dx, y: d.oy + dy }));
       };
-      const onPointerUp = (e) => {
-        const d = dragRef.current;
-        if (!d) return;
-        dragRef.current = null;
-        setDragging(false);
-        if (d.moved) e.currentTarget.releasePointerCapture?.(e.pointerId);
-        // movedRef 不在这里清：拖拽结束时的 pointerup 不该激活节点；下一次 pointerdown 会清零
-      };
+      const onPointerUp = finishDrag;
       const trace = useMemo(() => {
         if (!hover) return null;
         const line = traceLine(graph, hover);
@@ -1937,7 +1955,10 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
         const stroke = matched.has(n.id) ? P.accent : hovered ? colour : !n.exists ? P.sub : n.isOrphan ? P.warn : P.border;
         const px = n.x + NW - 16;
         const py = n.y + 12;
-        const play = hovered && onPlay && n.exists && React.createElement('g', { key: 'play', role: 'button', tabIndex: -1, 'aria-label': `${t.playFrom} · ${t.playFromLine(1)}`,
+        // ▶ 是控件不是画布：按下 / 点击都不冒泡到视口（否则视口会记下一个永远收不到 pointerup 的 pending 手势），
+        // data-no-pan 让视口的 onPointerDown 也直接忽略它
+        const play = hovered && onPlay && n.exists && React.createElement('g', { key: 'play', role: 'button', tabIndex: -1, 'data-no-pan': 'true', 'aria-label': `${t.playFrom} · ${t.playFromLine(1)}`,
+          onPointerDown: (e) => e.stopPropagation(), onMouseDown: (e) => e.stopPropagation(), onClick: (e) => e.stopPropagation(),
           onPointerUp: (e) => { e.stopPropagation(); activate(() => onPlay(n.file))(e); }, style: { cursor: 'pointer' } },
           React.createElement('title', null, `${t.playFrom} · ${t.playFromLine(1)}`),
           React.createElement('circle', { cx: px, cy: py, r: 8, fill: colour, stroke: P.card, strokeWidth: 1.5 }),
@@ -1968,7 +1989,8 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
         toolbar,
         React.createElement('div', { ref: viewportRef, 'data-graph': 'viewport', role: 'group', 'aria-label': t.graphLabel,
           onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp,
-          style: { position: 'relative', flex: '1 1 auto', minHeight: 0, ...dots, cursor: dragging ? 'grabbing' : 'grab', touchAction: 'none', overflow: 'hidden' } },
+          // 点阵底纹的 background-position 跟随 <g> 的平移：拖动画布时网格和节点一起走，不再是「底图不动、节点在飘」
+          style: { position: 'relative', flex: '1 1 auto', minHeight: 0, ...dots, backgroundPosition: `${view.x}px ${view.y}px`, cursor: dragging ? 'grabbing' : 'grab', touchAction: 'none', overflow: 'hidden' } },
           // SVG 本身铺满视口容器，平移 / 缩放只作用在内部 <g>：根 <svg> 的盒子（UA 默认 overflow:hidden）不会裁掉节点，
           // 画布边缘卡片的投影也不会被 svg 边界切掉
           React.createElement('svg', { width: '100%', height: '100%', style: { position: 'absolute', inset: 0, display: 'block', userSelect: 'none' } },
