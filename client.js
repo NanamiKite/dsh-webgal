@@ -14,8 +14,9 @@
  * 横屏：WebGAL 是 16:9。游戏帧始终按 16:9 等比放进可用宽度（不拉伸）；窄栏里用「弹出横屏窗口」
  * 把整个页签浮动成一个横向面板（宿主 sidebarRight.float），容器宽 ≥ 960px 时自动切成左右两栏。
  *
- * 视觉：画布极浅灰、区块纯白圆角卡片；颜色全部走宿主 --dsw-alias-* token（Theme inspect 可查，
- * 深浅色自动切换），var() 的 fallback 是浅色主题下的设计稿值。只用四种语义色：
+ * 视觉：画布极浅灰、区块纯白圆角卡片；颜色全部走面板自己的语义变量 --wg-*（THEME_CSS 按明 / 暗各定义一份：浅色映射到宿主
+ * --dsw-alias-* token，深色是单独调过的高对比配色），var() 的 fallback 是浅色主题下的设计稿值。深色跟随宿主标记
+ * （body[data-ds-dark-theme] 等），否则按背景亮度 / prefers-color-scheme 推断。只用四种语义色：
  * 主色 = 可点击（脚本文件名、分支标签、主保存按钮）；成功 = 预览在跑 / lint 0 错误；
  * 警告 = 占位标签 / 警告数；危险 = 错误数 / 删除图标 hover。
  */
@@ -179,38 +180,183 @@ window.__ModuleLoader__.load({
     const strings = (locale) => (zh(locale) ? STRINGS.zh : STRINGS.en);
     const slug = (text) => String(text ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_$/g, '').slice(0, 64) || 'chapter';
 
-    // 调色板：宿主 design-platform.css 的 --dsw-alias-* 层（Theme inspect 可查），fallback 为浅色设计稿值。
-    // 画布 bg-layer-2（凹陷灰）/ 卡片 bg-layer-1（抬起的白）；正文 label-primary，说明 label-secondary，
-    // label-tertiary 只给静止态的垃圾桶图标。
-    const T = {
-      canvas: 'var(--dsw-alias-bg-layer-2, #F7F8FA)',
-      card: 'var(--dsw-alias-bg-layer-1, #FFFFFF)',
-      border: 'var(--dsw-alias-border-l2, #E5E7EB)',
-      row: 'var(--dsw-alias-bg-layer-2, #F8FAFC)',
-      hover: 'var(--dsw-alias-interactive-bg-hover, #F3F4F6)',
-      label1: 'var(--dsw-alias-label-primary, #111827)',
-      label2: 'var(--dsw-alias-label-secondary, #6B7280)',
-      label3: 'var(--dsw-alias-label-tertiary, #9CA3AF)',
-      accent: 'var(--dsw-alias-brand-primary, #4F46E5)',
-      accentHover: 'var(--dsw-alias-button-primary-hover, #4338CA)',
-      speaker: 'var(--dsw-alias-state-warn-primary, #B45309)',
-      flag: 'var(--dsw-alias-label-secondary, #64748B)',
-      // 语法着色：指令深蓝加粗、目标紫罗兰、flag 青蓝、结构符 / 注释浅灰；台词正文纯黑是焦点，旁白 / intro 正文板岩灰拉开层次；
-      // 说话人按名字哈希在三种沉稳色相里取一（深青绿 / 深靛蓝 / 深梅红），白底对比度都够
-      tokCommand: '#2563EB',
-      tokTarget: '#7C3AED',
-      tokFlag: '#0284C7',
-      tokSpeakerA: '#0F766E',
-      tokSpeakerB: '#1D4ED8',
-      tokSpeakerC: '#9D174D',
-      tokText: '#0F172A',
-      tokNarration: '#475569',
-      tokStruct: '#94A3B8',
-      onColor: 'var(--dsw-alias-label-on-color, #FFFFFF)',
-      ok: 'var(--dsw-alias-state-success-primary, #059669)',
-      warn: 'var(--dsw-alias-state-warn-primary, #D97706)',
-      danger: 'var(--dsw-alias-state-error-primary, #DC2626)',
+    /**
+     * 主题变量：面板自己的语义 CSS 变量（--wg-*）在根元素上按明 / 暗各定义一份（THEME_CSS），组件只引用变量名（下面的 T）。
+     * 浅色值映射到宿主 design-platform.css 的 --dsw-alias-* 层（Theme inspect 可查），fallback 是浅色设计稿值；
+     * 暗色值是给深色底单独调过的高对比配色——宿主深色下品牌色是近白，所以 --wg-on-accent 换成深色，主按钮 / 胶囊才不会白底白字。
+     * 深色判定见 readTheme：宿主的 body[data-ds-dark-theme]（DSH ThemePresenter）/ html[data-ds-theme-source] / .dark / data-theme="dark" /
+     * color-scheme 任一命中即跟随；都没有时按宿主背景亮度推断并给根元素打 data-wg-dark / data-wg-light；@media (prefers-color-scheme: dark) 只作兜底。
+     */
+    const WG = {
+      light: {
+        '--wg-canvas': 'var(--dsw-alias-bg-layer-2, #F7F8FA)',
+        '--wg-card': 'var(--dsw-alias-bg-layer-1, #FFFFFF)',
+        '--wg-row': 'var(--dsw-alias-bg-layer-2, #F8FAFC)',
+        '--wg-hover': 'var(--dsw-alias-interactive-bg-hover, #F3F4F6)',
+        '--wg-border': 'var(--dsw-alias-border-l2, #E5E7EB)',
+        '--wg-text-1': 'var(--dsw-alias-label-primary, #111827)',
+        '--wg-text-2': 'var(--dsw-alias-label-secondary, #6B7280)',
+        '--wg-text-3': 'var(--dsw-alias-label-tertiary, #9CA3AF)',
+        '--wg-accent': 'var(--dsw-alias-brand-primary, #4F46E5)',
+        '--wg-accent-hover': 'var(--dsw-alias-button-primary-hover, #4338CA)',
+        '--wg-on-accent': '#FFFFFF',
+        '--wg-disabled-bg': '#E5E7EB',
+        '--wg-disabled-text': '#9CA3AF',
+        '--wg-ok': 'var(--dsw-alias-state-success-primary, #059669)',
+        '--wg-warn': 'var(--dsw-alias-state-warn-primary, #D97706)',
+        '--wg-danger': 'var(--dsw-alias-state-error-primary, #DC2626)',
+        '--wg-theatre': '#F1F5F9',
+        // 语法着色（浅色）：指令深蓝加粗、目标紫罗兰、flag 青蓝、说话人三种沉稳色相、台词正文近黑、旁白板岩灰、结构符 / 注释浅灰
+        '--wg-tok-command': '#2563EB',
+        '--wg-tok-target': '#7C3AED',
+        '--wg-tok-flag': '#0284C7',
+        '--wg-tok-speaker-a': '#0F766E',
+        '--wg-tok-speaker-b': '#1D4ED8',
+        '--wg-tok-speaker-c': '#9D174D',
+        '--wg-tok-text': '#0F172A',
+        '--wg-tok-narration': '#475569',
+        '--wg-tok-struct': '#94A3B8',
+        '--wg-tint-media': 'rgba(37, 99, 235, 0.045)',
+        '--wg-tint-flow': 'rgba(124, 58, 237, 0.05)',
+        '--wg-current-line': 'color-mix(in srgb, var(--dsw-alias-brand-primary, #4F46E5) 10%, transparent)',
+      },
+      dark: {
+        '--wg-canvas': 'var(--dsw-alias-bg-layer-2, #2C2C2E)',
+        '--wg-card': 'var(--dsw-alias-bg-layer-1, #232324)',
+        '--wg-row': 'var(--dsw-alias-bg-layer-2, #2C2C2E)',
+        '--wg-hover': 'var(--dsw-alias-interactive-bg-hover, rgba(255, 255, 255, 0.08))',
+        '--wg-border': 'var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.12))',
+        '--wg-text-1': 'var(--dsw-alias-label-primary, #F9FAFB)',
+        '--wg-text-2': 'var(--dsw-alias-label-secondary, #CFD3D6)',
+        '--wg-text-3': 'var(--dsw-alias-label-tertiary, #ADB2B8)',
+        '--wg-accent': 'var(--dsw-alias-brand-primary, #F9FAFB)',
+        '--wg-accent-hover': 'var(--dsw-alias-button-primary-hover, #EBEEF2)',
+        '--wg-on-accent': '#0F1115',
+        '--wg-disabled-bg': '#2C2C2E',
+        '--wg-disabled-text': '#7C8596',
+        '--wg-ok': 'var(--dsw-alias-state-success-primary, #22C55E)',
+        '--wg-warn': 'var(--dsw-alias-state-warn-primary, #F59E0B)',
+        '--wg-danger': 'var(--dsw-alias-state-error-primary, #F25A5A)',
+        '--wg-theatre': '#111318',
+        // 语法着色（深色）：台词正文亮白、旁白柔和亮灰、说话人三种高对比柔和亮色、指令亮蓝加粗、目标亮紫、flag 亮青、结构符 / 注释中灰
+        '--wg-tok-command': '#60A5FA',
+        '--wg-tok-target': '#C084FC',
+        '--wg-tok-flag': '#38BDF8',
+        '--wg-tok-speaker-a': '#2DD4BF',
+        '--wg-tok-speaker-b': '#60A5FA',
+        '--wg-tok-speaker-c': '#F472B6',
+        '--wg-tok-text': '#F1F5F9',
+        '--wg-tok-narration': '#94A3B8',
+        '--wg-tok-struct': '#64748B',
+        // 行级微底色与当前行：暗底上用半透明提亮叠加，不遮文字
+        '--wg-tint-media': 'rgba(96, 165, 250, 0.09)',
+        '--wg-tint-flow': 'rgba(192, 132, 252, 0.10)',
+        '--wg-current-line': 'rgba(255, 255, 255, 0.08)',
+      },
     };
+    const cssVars = (vars) => Object.entries(vars).map(([name, value]) => `${name}:${value}`).join(';');
+    /** 深色命中：宿主的任一标记，或根元素上由 readTheme 推断写出的 data-wg-dark。 */
+    const DARK_SELECTOR = ['body[data-ds-dark-theme] .webgal-root', 'html.dark .webgal-root', 'body.dark .webgal-root', 'html[data-theme="dark"] .webgal-root', 'body[data-theme="dark"] .webgal-root', '.webgal-root[data-wg-dark]'].join(',');
+    /**
+     * 根元素上的变量表 + 两条舞台尺寸规则（挂在根元素里的 <style>）：
+     * - .wg-stage-frame 默认撑满宽度；支持容器查询单位的浏览器里按「剩余高度的 16:9」与「可用宽度」取小，舞台永远等比、永不顶出底部控制条；
+     * - @media (prefers-color-scheme: dark) 只在宿主没有显式浅色标记、根元素也没被打成浅色时生效（最后兜底）。
+     */
+    const THEME_CSS = `
+.webgal-root{${cssVars(WG.light)}}
+${DARK_SELECTOR}{${cssVars(WG.dark)}}
+@media (prefers-color-scheme:dark){html:not([data-ds-theme-source="light"]) body:not([data-ds-dark-theme]) .webgal-root:not([data-wg-light]){${cssVars(WG.dark)}}}
+.wg-stage-frame{width:100%}
+@supports (width:1cqw){.wg-stage-frame{width:min(100cqw,calc(100cqh * 16 / 9))}}
+`;
+    // 调色板：只引用 --wg-* 变量名。画布（凹陷）/ 卡片（抬起）/ 行底、三种正文灰、主色与其上的文字、语义三色、剧场衬底、
+    // 行级底色与当前行；label3 只给静止态的垃圾桶图标。
+    const T = {
+      canvas: 'var(--wg-canvas)',
+      card: 'var(--wg-card)',
+      border: 'var(--wg-border)',
+      row: 'var(--wg-row)',
+      hover: 'var(--wg-hover)',
+      label1: 'var(--wg-text-1)',
+      label2: 'var(--wg-text-2)',
+      label3: 'var(--wg-text-3)',
+      accent: 'var(--wg-accent)',
+      accentHover: 'var(--wg-accent-hover)',
+      onColor: 'var(--wg-on-accent)',
+      disabledBg: 'var(--wg-disabled-bg)',
+      disabledText: 'var(--wg-disabled-text)',
+      theatre: 'var(--wg-theatre)',
+      tokCommand: 'var(--wg-tok-command)',
+      tokTarget: 'var(--wg-tok-target)',
+      tokFlag: 'var(--wg-tok-flag)',
+      tokSpeakerA: 'var(--wg-tok-speaker-a)',
+      tokSpeakerB: 'var(--wg-tok-speaker-b)',
+      tokSpeakerC: 'var(--wg-tok-speaker-c)',
+      tokText: 'var(--wg-tok-text)',
+      tokNarration: 'var(--wg-tok-narration)',
+      tokStruct: 'var(--wg-tok-struct)',
+      tintMedia: 'var(--wg-tint-media)',
+      tintFlow: 'var(--wg-tint-flow)',
+      currentLine: 'var(--wg-current-line)',
+      ok: 'var(--wg-ok)',
+      warn: 'var(--wg-warn)',
+      danger: 'var(--wg-danger)',
+    };
+
+    /** 相对亮度（0 黑 ~ 1 白）：解析 rgb()/rgba()，其它写法返回 null。 */
+    function luminance(color) {
+      const m = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/.exec(String(color ?? '').trim());
+      if (!m) return null;
+      const lin = (v) => { const c = Number(v) / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+      return 0.2126 * lin(m[1]) + 0.7152 * lin(m[2]) + 0.0722 * lin(m[3]);
+    }
+
+    /**
+     * 深色判定（纯函数）：宿主标记优先——body[data-ds-dark-theme]、html[data-ds-theme-source]、html/body 的 .dark、data-theme、
+     * html 的 color-scheme；都没有时按宿主背景亮度推断（< 0.4 算深色），再退到 prefers-color-scheme。
+     * 返回 { dark, explicit }：explicit=false 表示是推断值，根元素要打 data-wg-dark / data-wg-light 让 CSS 变量跟上。
+     */
+    function themeFromMarkers({ bodyDark = false, source = null, htmlDark = false, bodyDarkClass = false, dataTheme = null, colorScheme = null, bgLuminance = null, mediaDark = false }) {
+      if (bodyDark || source === 'dark' || htmlDark || bodyDarkClass || dataTheme === 'dark' || colorScheme === 'dark') return { dark: true, explicit: true };
+      if (source === 'light' || dataTheme === 'light' || colorScheme === 'light') return { dark: false, explicit: true };
+      if (bgLuminance !== null && bgLuminance !== undefined) return { dark: bgLuminance < 0.4, explicit: false };
+      return { dark: mediaDark, explicit: false };
+    }
+
+    /** 从真实 DOM 读一遍标记；body 背景透明时再看 html。 */
+    function readTheme() {
+      if (typeof document === 'undefined') return { dark: false, explicit: true };
+      const html = document.documentElement;
+      const body = document.body;
+      const bgOf = (el) => { const c = el && getComputedStyle(el).backgroundColor; return c && c !== 'rgba(0, 0, 0, 0)' && c !== 'transparent' ? luminance(c) : null; };
+      return themeFromMarkers({
+        bodyDark: !!body?.hasAttribute('data-ds-dark-theme'),
+        source: html.getAttribute('data-ds-theme-source'),
+        htmlDark: html.classList.contains('dark'),
+        bodyDarkClass: !!body?.classList.contains('dark'),
+        dataTheme: html.getAttribute('data-theme') ?? body?.getAttribute('data-theme') ?? null,
+        colorScheme: getComputedStyle(html).colorScheme || null,
+        bgLuminance: bgOf(body) ?? bgOf(html),
+        mediaDark: typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches,
+      });
+    }
+
+    /** 监听 html / body 的属性变化（宿主切主题时只改属性与内联变量）和系统媒体查询，返回当前 { dark, explicit }。 */
+    function useDarkTheme() {
+      const [theme, setTheme] = useState(readTheme);
+      useEffect(() => {
+        if (typeof document === 'undefined') return;
+        const update = () => setTheme((prev) => { const next = readTheme(); return prev.dark === next.dark && prev.explicit === next.explicit ? prev : next; });
+        update();
+        const observer = new MutationObserver(update);
+        observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-ds-theme-source', 'data-theme', 'class', 'style'] });
+        observer.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme', 'data-theme', 'class', 'style'] });
+        const media = typeof matchMedia !== 'undefined' ? matchMedia('(prefers-color-scheme: dark)') : null;
+        media?.addEventListener?.('change', update);
+        return () => { observer.disconnect(); media?.removeEventListener?.('change', update); };
+      }, []);
+      return theme;
+    }
 
     const describe = (error) => error?.message ?? String(error);
 
@@ -424,11 +570,12 @@ window.__ModuleLoader__.load({
     function Button({ primary, onClick, disabled, title, children }) {
       const [hover, setHover] = useState(false);
       const fill = primary ? T.accent : T.card;
+      // 禁用态用显式的禁用底 / 字而不是降透明度：深色下品牌底近白，半透明叠在卡片上会变成灰底灰字
       return React.createElement('button', {
         type: 'button', title, disabled, onClick, onMouseEnter: () => setHover(true), onMouseLeave: () => setHover(false),
         style: {
-          padding: '4px 10px', borderRadius: 8, font: 'inherit', fontSize: 12, cursor: disabled ? 'default' : 'pointer', border: primary ? 'none' : `1px solid ${T.border}`, flex: 'none',
-          background: hover && !disabled ? (primary ? T.accentHover : T.hover) : fill, color: primary ? T.onColor : T.label1, opacity: disabled ? 0.6 : 1, whiteSpace: 'nowrap',
+          padding: '4px 10px', borderRadius: 8, font: 'inherit', fontSize: 12, cursor: disabled ? 'default' : 'pointer', border: primary || disabled ? 'none' : `1px solid ${T.border}`, flex: 'none',
+          background: disabled ? T.disabledBg : hover ? (primary ? T.accentHover : T.hover) : fill, color: disabled ? T.disabledText : primary ? T.onColor : T.label1, whiteSpace: 'nowrap',
         },
       }, children);
     }
@@ -1113,7 +1260,8 @@ window.__ModuleLoader__.load({
     /** 编辑面的内边距：textarea 与着色层共用。右内边距 16px：长行横向滚到底时不贴右边框。 */
     const EDITOR_PAD = '10px 16px 10px 8px';
     /** 行级底色：演出 / 媒体指令极淡冷蓝，流程 / 分支控制极淡暖紫；当前行再叠一层极淡主色。 */
-    const LINE_TINT = { media: 'rgba(37, 99, 235, 0.045)', flow: 'rgba(124, 58, 237, 0.05)' };
+    /** 行级微底色：演出行（媒体指令）冷蓝、流程行（choose / label / 跳转）暖紫；深色下是半透明提亮叠加（见 WG）。 */
+    const LINE_TINT = { media: T.tintMedia, flow: T.tintFlow };
 
     /** 着色层：与 textarea 完全相同的字体 / 字号 / 行高 / 内边距 / white-space: pre，放在它下面同步滚动。每行先铺行级底色，再做词法着色。 */
     function HighlightLayer({ text, current, currentColor, layerRef }) {
@@ -1291,7 +1439,7 @@ window.__ModuleLoader__.load({
       const editorBody = React.createElement('div', { style: { display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 180, overflow: 'hidden', borderRadius: '0 8px 8px 0', boxShadow: focused ? `inset 0 0 0 1px ${T.accent}` : undefined } },
         gutter,
         React.createElement('div', { style: { position: 'relative', flex: '1 1 0', minWidth: 0, minHeight: 0, overflow: 'hidden' } },
-          React.createElement(HighlightLayer, { text: target.content, current: cursorLine, currentColor: `color-mix(in srgb, ${T.accent} 10%, transparent)`, layerRef }),
+          React.createElement(HighlightLayer, { text: target.content, current: cursorLine, currentColor: T.currentLine, layerRef }),
           React.createElement('textarea', { ref, spellCheck: false, wrap: 'off', 'aria-label': target.scene,
             style: { ...style.textarea, position: 'absolute', inset: 0, width: '100%', height: '100%', padding: PAD, borderRadius: '0 8px 8px 0', ...EDITOR_TEXT, resize: 'none', overflow: 'auto', whiteSpace: 'pre', minWidth: 0, maxWidth: '100%', scrollbarGutter: 'stable',
               // 文字透明：看到的是底下着色层；背景透明让当前行高亮透出来；caret 保持可见
@@ -1321,10 +1469,12 @@ window.__ModuleLoader__.load({
         },
         style: { flex: 'none', height: 8, cursor: 'row-resize', display: 'flex', alignItems: 'center', justifyContent: 'center', touchAction: 'none' } },
         React.createElement('span', { style: { width: 36, height: 3, borderRadius: 2, background: T.border } }));
-      // 统一上下两张卡片：上方预览卡（白底圆角 + 剧场衬底，高度由分隔条控制），下方编辑器卡占剩余高度并保留自己的双向滚动。
+      // 统一上下两张卡片：上方预览卡（卡片底色 + 剧场衬底，高度由分隔条控制），下方编辑器卡占剩余高度并保留自己的双向滚动。
+      // 剧场是 flex 列：舞台占位（flex:1 + min-height:0，尺寸容器）吃掉控制条之外的全部高度，步进条 / 资源胶囊 flex-shrink:0——
+      // 16:9 舞台只在剩余空间里等比缩放，无论怎么拖分隔条，底部控制条都完整可见、绝不溢出底边。
       const editor = React.createElement('div', { style: { display: 'flex', flexDirection: 'column', flex: '1 1 0', minWidth: 0, minHeight: 0, gap: 4 } },
         stageOn && React.createElement('div', { ref: previewRef, style: { flex: 'none', height: previewHeight, display: 'flex', flexDirection: 'column', padding: 10, borderRadius: 12, background: T.card, boxShadow: `0 0 0 1px ${T.border}`, minWidth: 0, overflow: 'hidden' } },
-          React.createElement('div', { style: { flex: '1 1 auto', minHeight: 0, borderRadius: 8, padding: 6, background: '#F1F5F9', display: 'flex', flexDirection: 'column', alignItems: 'center', minWidth: 0, overflow: 'hidden' } },
+          React.createElement('div', { style: { flex: '1 1 auto', minHeight: 0, borderRadius: 8, padding: 6, background: T.theatre, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, minWidth: 0, overflow: 'hidden' } },
             React.createElement(StagePanel, { t, stage, baseUrl: preview, assets, mtimes,
               onStep: (delta) => stepTo(cursorLine + delta),
               onPlay: () => (onPlayFrom ? onPlayFrom(target.scene, stage.line) : onStartPreview()),
@@ -1356,6 +1506,8 @@ window.__ModuleLoader__.load({
 
     /** 舞台角落 / 状态条用的深色胶囊：rgba(15,23,42,.72) 底 + 浅白字，压在亮背景上也看得清。 */
     const PILL_DARK = { padding: '1px 7px', borderRadius: 999, background: 'rgba(15, 23, 42, 0.72)', color: 'rgba(255, 255, 255, 0.92)', fontSize: 10, lineHeight: '16px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 160 };
+    /** 对话框里的角色名胶囊：固定的浅色底 + 深色字（舞台是不随主题变化的深色剧场）。 */
+    const SPEAKER_PILL = { alignSelf: 'flex-start', padding: '0 7px', borderRadius: 999, background: 'rgba(248, 250, 252, 0.94)', color: '#0F172A', boxShadow: 'inset 0 0 0 1px rgba(15, 23, 42, 0.08)', fontSize: 11, fontWeight: 600, lineHeight: '16px' };
     const slotName = { left: '左', center: '中', right: '右' };
 
     /**
@@ -1380,10 +1532,11 @@ window.__ModuleLoader__.load({
       const hasText = stage.text !== undefined;
       const overlay = stage.choices ? 'choose' : stage.introLines ? 'intro' : stage.nextScene ? 'jump' : null;
       const figureEntries = Object.values(stage.figures);
-      // 舞台按预览卡的可用高度反向定尺寸：height: 100% + aspect-ratio 16/9 + max-width: 100%，横向居中——
-      // 拉高卡片时画面等比放大，缩成小方块的问题不再出现（窄卡片下再被 max-width 兜住）。
-      const frame = React.createElement('div', { role: 'img', 'aria-label': t.stageLabel(stage.line),
-        style: { position: 'relative', height: '100%', aspectRatio: '16 / 9', maxWidth: '100%', margin: '0 auto', borderRadius: 8, overflow: 'hidden', background: '#111722', flex: 'none' } },
+      // 舞台占位：flex:1 + min-height:0 的尺寸容器（container-type:size），舞台 .wg-stage-frame 用容器单位取
+      // min(可用宽度, 剩余高度 × 16/9)——永远 16:9、永远在控制条上方；舞台本体是固定的深色剧场，不随主题变化
+      const frame = React.createElement('div', { style: { flex: '1 1 0', minHeight: 0, width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', containerType: 'size', overflow: 'hidden' } },
+        React.createElement('div', { role: 'img', 'aria-label': t.stageLabel(stage.line), className: 'wg-stage-frame',
+          style: { position: 'relative', aspectRatio: '16 / 9', borderRadius: 8, overflow: 'hidden', background: '#111722', flex: 'none' } },
           // 背景层：固定 key=bg，URL 变化只换 src
           bg && React.createElement('img', { key: 'bg', src: bg, alt: '', style: { position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' } }),
           !bg && React.createElement('div', { key: 'bg-empty', style: { position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'rgba(255,255,255,0.25)', fontSize: 11 } }, stage.background ? t.missingAsset(stage.background) : t.noBackground),
@@ -1412,8 +1565,9 @@ window.__ModuleLoader__.load({
             React.createElement('button', { type: 'button', onClick: () => onJump(stage.nextScene), title: t.jumpTo(stage.nextScene),
               style: { padding: '6px 12px', borderRadius: 999, border: '1px solid rgba(255,255,255,.5)', background: 'rgba(20,24,36,.85)', color: '#fff', font: 'inherit', fontSize: 12, cursor: 'pointer' } }, `→ ${stage.nextScene}`)),
           hasText && React.createElement('div', { style: { position: 'absolute', left: '3%', right: '3%', bottom: '4%', padding: '8px 10px', borderRadius: 8, background: 'rgba(10,12,20,.72)', color: '#f5f5f5', fontSize: 12, lineHeight: 1.5, display: 'flex', flexDirection: 'column', gap: 3 } },
-            stage.speaker && React.createElement('span', { style: { alignSelf: 'flex-start', padding: '0 7px', borderRadius: 999, background: T.accent, color: T.onColor, fontSize: 11, fontWeight: 600, lineHeight: '16px' } }, stage.speaker),
-            React.createElement('span', { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '3.1em', overflow: 'hidden' } }, stage.text)));
+            // 角色名胶囊锁定配对色（浅色胶囊 + 显式深字），不跟主题变量走——舞台是固定的深色剧场，主题的「主色底 + 反色字」在深色下会白底白字
+            stage.speaker && React.createElement('span', { style: { ...SPEAKER_PILL } }, stage.speaker),
+            React.createElement('span', { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '3.1em', overflow: 'hidden' } }, stage.text))));
       const stepBar = onStep && React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flex: 'none' } },
         React.createElement(IconButton, { label: t.prevLine, onClick: () => onStep(-1) }, ICONS.back),
         React.createElement(IconButton, { label: t.nextLine, onClick: () => onStep(1) }, ICONS.forward),
@@ -1432,11 +1586,15 @@ window.__ModuleLoader__.load({
 
 // New story-graph block for client.js (LR route canvas). Spliced in by .tools/splice-graph2.mjs.
     /**
-     * 分支图画布的固定设计值：点阵「工程画布」不随主题翻转（像一张印出来的蓝图——白卡片 + 深灰字），路线色由 Host 下发，
-     * 这里只有中性色。所有 hex 都集中在这一个常量里（静态守卫测试把它排除在「hex 必须在 var() fallback 里」的规则外）。
+     * 分支图画布的固定设计值，按明 / 暗各一份：像一张印出来的蓝图，浅色是白卡片 + 深灰字，深色是近黑点阵 + 浅灰字；
+     * 路线色由 Host 下发（同一套沉稳色板在两种底色上都可辨）。SVG 属性里放不了 var()，所以按 readTheme 的结果选表。
      */
-    const GRAPH_PALETTE = { canvas: '#F8FAFC', dot: '#CBD5E1', card: '#FFFFFF', border: '#E2E8F0', title: '#1E293B', sub: '#94A3B8', pill: '#F1F5F9', pillText: '#475569', trunk: '#475569', shadow: '#0F172A', backdrop: 'rgba(15, 23, 42, 0.6)' };
-    const GRAPH_DOTS = { background: `radial-gradient(${GRAPH_PALETTE.dot} 0.8px, transparent 0.9px) 0 0 / 12px 12px ${GRAPH_PALETTE.canvas}` };
+    const GRAPH_COLORS = {
+      light: { canvas: '#F8FAFC', dot: '#CBD5E1', card: '#FFFFFF', border: '#E2E8F0', title: '#1E293B', sub: '#94A3B8', pill: '#F1F5F9', pillText: '#475569', trunk: '#475569', shadow: '#0F172A', backdrop: 'rgba(15, 23, 42, 0.6)' },
+      dark: { canvas: '#0F1115', dot: '#2B3140', card: '#1B1E25', border: '#30363F', title: '#E5E9F0', sub: '#7C8596', pill: '#262B33', pillText: '#A8B1C0', trunk: '#475569', shadow: '#000000', backdrop: 'rgba(0, 0, 0, 0.7)' },
+    };
+    const graphPalette = (dark) => GRAPH_COLORS[dark ? 'dark' : 'light'];
+    const graphDots = (P) => ({ background: `radial-gradient(${P.dot} 0.8px, transparent 0.9px) 0 0 / 12px 12px ${P.canvas}` });
     const GRAPH_HEIGHT = 280;
     const DRAG_THRESHOLD = 4;
     const ZOOM_MIN = 0.2;
@@ -1544,6 +1702,7 @@ window.__ModuleLoader__.load({
 
     /** 全屏画布弹层：覆盖视口的遮罩 + 92vw × 88vh 的画布，Esc 或点遮罩关闭。 */
     function GraphOverlay({ t, onClose, children }) {
+      const P = graphPalette(useDarkTheme().dark);
       useEffect(() => {
         if (typeof document === 'undefined') return;
         const onKey = (e) => { if (e.key === 'Escape') onClose(); };
@@ -1551,7 +1710,7 @@ window.__ModuleLoader__.load({
         return () => document.removeEventListener('keydown', onKey);
       }, [onClose]);
       return React.createElement('div', { role: 'dialog', 'aria-modal': true, 'aria-label': t.graphFullscreen, onClick: onClose, tabIndex: -1,
-        style: { position: 'fixed', inset: 0, zIndex: 50, display: 'flex', alignItems: 'center', justifyContent: 'center', background: GRAPH_PALETTE.backdrop } },
+        style: { position: 'fixed', inset: 0, zIndex: 50, display: 'flex', alignItems: 'center', justifyContent: 'center', background: P.backdrop } },
         React.createElement('div', { onClick: (e) => e.stopPropagation(), style: { width: '92vw', height: '88vh', display: 'flex', flexDirection: 'column', borderRadius: 14, overflow: 'hidden', boxShadow: '0 24px 64px rgba(15, 23, 42, 0.35)' } }, children));
     }
 
@@ -1566,6 +1725,9 @@ window.__ModuleLoader__.load({
       const [matchIndex, setMatchIndex] = useState(0);
       const [issuesOnly, setIssuesOnly] = useState(false);
       const [dragging, setDragging] = useState(false);
+      // 画布配色随主题：SVG 属性里放不了 var()，按 readTheme 选表；切主题时 MutationObserver 触发重渲染
+      const P = graphPalette(useDarkTheme().dark);
+      const dots = graphDots(P);
       const viewportRef = useRef(null);
       const viewRef = useRef(view);
       viewRef.current = view;
@@ -1653,16 +1815,16 @@ window.__ModuleLoader__.load({
         setView({ scale: 1, x: size.w / 2 - c.x, y: size.h / 2 - c.y });
       };
       // 工具栏：搜索定位 + 匹配计数 | 全部 / 仅异常 | − 实际大小 + 适应画布 ⤢
-      const tool = { height: 24, minWidth: 24, padding: '0 5px', borderRadius: 6, border: 'none', background: 'transparent', color: GRAPH_PALETTE.pillText, font: 'inherit', fontSize: 11, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none', whiteSpace: 'nowrap' };
+      const tool = { height: 24, minWidth: 24, padding: '0 5px', borderRadius: 6, border: 'none', background: 'transparent', color: P.pillText, font: 'inherit', fontSize: 11, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none', whiteSpace: 'nowrap' };
       const segmented = (active, label, onClick) => React.createElement('button', { type: 'button', 'aria-pressed': active, title: label, onClick,
-        style: { ...tool, borderRadius: 5, fontWeight: active ? 600 : 400, color: active ? GRAPH_PALETTE.title : GRAPH_PALETTE.pillText, background: active ? GRAPH_PALETTE.border : 'transparent' } }, label);
-      const iconStyle = { color: GRAPH_PALETTE.pillText, height: 24, width: 24 };
-      const toolbar = React.createElement('div', { 'data-graph': 'toolbar', style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4, padding: '6px 8px', borderBottom: `1px solid ${GRAPH_PALETTE.border}`, background: GRAPH_PALETTE.card } },
+        style: { ...tool, borderRadius: 5, fontWeight: active ? 600 : 400, color: active ? P.title : P.pillText, background: active ? P.border : 'transparent' } }, label);
+      const iconStyle = { color: P.pillText, height: 24, width: 24 };
+      const toolbar = React.createElement('div', { 'data-graph': 'toolbar', style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4, padding: '6px 8px', borderBottom: `1px solid ${P.border}`, background: P.card } },
         React.createElement('input', { type: 'search', value: query, placeholder: t.graphSearch, 'aria-label': t.graphSearch, onChange: (e) => onQuery(e.target.value),
           onKeyDown: (e) => { if (e.key === 'Enter') { e.preventDefault(); focusMatch(e.shiftKey ? -1 : 1); } if (e.key === 'Escape') onQuery(''); },
-          style: { flex: '1 1 100px', minWidth: 72, width: 100, height: 24, boxSizing: 'border-box', padding: '0 8px', borderRadius: 6, border: `1px solid ${GRAPH_PALETTE.border}`, background: GRAPH_PALETTE.canvas, color: GRAPH_PALETTE.title, font: 'inherit', fontSize: 11, outline: 'none' } }),
-        query.trim() && React.createElement('span', { style: { fontSize: 10, color: GRAPH_PALETTE.sub, minWidth: 28, textAlign: 'center', flex: 'none' } }, matches.length ? `${matchIndex + 1}/${matches.length}` : t.graphNoMatch),
-        React.createElement('span', { style: { display: 'inline-flex', border: `1px solid ${GRAPH_PALETTE.border}`, borderRadius: 7, overflow: 'hidden', flex: 'none' } },
+          style: { flex: '1 1 100px', minWidth: 72, width: 100, height: 24, boxSizing: 'border-box', padding: '0 8px', borderRadius: 6, border: `1px solid ${P.border}`, background: P.canvas, color: P.title, font: 'inherit', fontSize: 11, outline: 'none' } }),
+        query.trim() && React.createElement('span', { style: { fontSize: 10, color: P.sub, minWidth: 28, textAlign: 'center', flex: 'none' } }, matches.length ? `${matchIndex + 1}/${matches.length}` : t.graphNoMatch),
+        React.createElement('span', { style: { display: 'inline-flex', border: `1px solid ${P.border}`, borderRadius: 7, overflow: 'hidden', flex: 'none' } },
           segmented(!issuesOnly, t.graphAll, () => setIssuesOnly(false)), segmented(issuesOnly, t.graphIssues, () => setIssuesOnly(true))),
         React.createElement('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 2, marginLeft: 'auto', flex: 'none' } },
           React.createElement(IconButton, { label: t.graphZoomOut, style: iconStyle, onClick: () => zoomBy(1 / 1.25) }, ICONS.minus),
@@ -1672,11 +1834,11 @@ window.__ModuleLoader__.load({
           onFullscreen && React.createElement(IconButton, { label: t.graphFullscreen, style: iconStyle, onClick: onFullscreen }, ICONS.expand),
           onClose && React.createElement(IconButton, { label: t.graphFullscreenClose, style: iconStyle, onClick: onClose }, ICONS.close)));
       // SVG：每种路线色一个箭头 marker；节点卡片的柔和一个 feDropShadow
-      const colourOf = (lane) => (lane.broken ? T.danger : lane.color ?? GRAPH_PALETTE.trunk);
+      const colourOf = (lane) => (lane.broken ? T.danger : lane.color ?? P.trunk);
       const colours = [...new Set(lanes.map(colourOf))];
       const defs = React.createElement('defs', { key: 'defs' },
         React.createElement('filter', { id: 'webgal-node-shadow', x: '-10%', y: '-20%', width: '120%', height: '150%' },
-          React.createElement('feDropShadow', { dx: 0, dy: 1, stdDeviation: 1, floodColor: GRAPH_PALETTE.shadow, floodOpacity: 0.12 })),
+          React.createElement('feDropShadow', { dx: 0, dy: 1, stdDeviation: 1, floodColor: P.shadow, floodOpacity: 0.12 })),
         colours.map((color, i) => React.createElement('marker', { key: color, id: `webgal-arrow-${i}`, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' },
           React.createElement('path', { d: 'M0 0L10 5L0 10z', fill: color }))));
       const lanePaths = lanes.map((lane, i) => {
@@ -1689,19 +1851,19 @@ window.__ModuleLoader__.load({
       // 标签胶囊：常驻的画在连线上、节点下——曲线上的按列间距截断（整段落在空隙里，不会被卡片盖住），
       // 绕行 / 回边的横段本来就在卡片外，给足宽度；hover 高亮时在线上再叠一枚完整文案（最上层）
       const capsule = (key, at, text, ink, opacity) => React.createElement('g', { key, style: { opacity, pointerEvents: 'none' } },
-        React.createElement('rect', { x: at.x - text.width / 2 - 6, y: at.y - 8, width: text.width + 12, height: 16, rx: 8, ry: 8, fill: GRAPH_PALETTE.card, stroke: GRAPH_PALETTE.border }),
+        React.createElement('rect', { x: at.x - text.width / 2 - 6, y: at.y - 8, width: text.width + 12, height: 16, rx: 8, ry: 8, fill: P.card, stroke: P.border }),
         React.createElement('text', { x: at.x, y: at.y + 3.5, fontSize: 9.5, fontWeight: 500, fill: ink, textAnchor: 'middle' }, text.text));
       const labelled = lanes.flatMap((lane, i) => (lane.labels.length === 0 ? [] : [{ at: labelPoint(lane.points), label: lane.labels[0], ink: colourOf(lane), hot: vis.hot.has(i), opacity: vis.lanes.get(i), roomy: lane.points.length === 4 }]));
       const capsules = labelled.map((c, i) => capsule(`label-${i}`, c.at, fitText(c.label, c.roomy ? 200 : (graph.gapX ?? 96) - 12, 9.5), c.ink, c.opacity < 0.5 ? c.opacity : 0.9));
       const hotLabels = labelled.filter((c) => c.hot).map((c, i) => capsule(`hot-label-${i}`, c.at, fitText(c.label, 260, 9.5), c.ink, 1));
       const BADGE_W = 40;
       const cards = nodes.map((n) => {
-        const colour = n.color ?? GRAPH_PALETTE.trunk;
+        const colour = n.color ?? P.trunk;
         const badges = [
           ...(n.isOrphan ? [['⚠', t.graphOrphanShort, T.warn]] : []),
           ...(n.isBranch ? [['⑂', t.graphBranchShort, colour]] : []),
           ...(n.isStart ? [['▶', t.graphStartShort, colour]] : []),
-          ...(n.isEnding ? [['★', t.graphEnding, GRAPH_PALETTE.pillText]] : []),
+          ...(n.isEnding ? [['★', t.graphEnding, P.pillText]] : []),
         ].slice(0, 2);
         const badgeWidth = badges.length * BADGE_W + (badges.length - 1) * 4;
         // 有中文标题才两行（标题 + 等宽文件名）；入口 / 终幕这类只有文件名的节点单行显示文件名，免得重复
@@ -1709,32 +1871,32 @@ window.__ModuleLoader__.load({
         const title = fitText(titled ? n.title : n.file, NW - 14 - 10 - badgeWidth - 6, 12.5);
         const sub = titled ? fitText(n.file, NW - 24, 10.5) : null;
         const active = matched.has(n.id) || hover === n.id;
-        const stroke = matched.has(n.id) ? T.accent : hover === n.id ? colour : !n.exists ? GRAPH_PALETTE.sub : n.isOrphan ? T.warn : GRAPH_PALETTE.border;
+        const stroke = matched.has(n.id) ? T.accent : hover === n.id ? colour : !n.exists ? P.sub : n.isOrphan ? T.warn : P.border;
         return React.createElement('g', { key: n.id, role: 'button', tabIndex: 0, 'aria-label': t.openScene(n.file), 'data-node': n.file, 'data-role': n.role ?? '',
           onClick: () => { if (!suppressRef.current) onOpen(n.file); },
           onKeyDown: (ev) => { if (ev.key === 'Enter') onOpen(n.file); },
           onMouseEnter: () => setHover(n.id), onMouseLeave: () => setHover(null),
           style: { cursor: 'pointer', opacity: vis.nodes.get(n.id), transition: 'opacity .12s' } },
           React.createElement('title', null, `${n.title} · ${n.file}${n.isOrphan ? ` · ${t.graphOrphan}` : ''}${!n.exists ? ` · ${t.graphMissing}` : ''}`),
-          React.createElement('rect', { x: n.x, y: n.y, width: NW, height: NH, rx: 10, ry: 10, fill: GRAPH_PALETTE.card, stroke, strokeWidth: active ? 1.5 : 1, strokeDasharray: !n.exists || n.isOrphan ? '4 3' : undefined, filter: 'url(#webgal-node-shadow)' }),
+          React.createElement('rect', { x: n.x, y: n.y, width: NW, height: NH, rx: 10, ry: 10, fill: P.card, stroke, strokeWidth: active ? 1.5 : 1, strokeDasharray: !n.exists || n.isOrphan ? '4 3' : undefined, filter: 'url(#webgal-node-shadow)' }),
           React.createElement('rect', { x: n.x + 1, y: n.y + 10, width: 3.5, height: NH - 20, rx: 1.75, ry: 1.75, fill: colour }),
-          React.createElement('text', { x: n.x + 14, y: n.y + (titled ? 21 : 31), fontSize: 12.5, fontWeight: 700, fill: n.exists ? GRAPH_PALETTE.title : GRAPH_PALETTE.sub, style: { pointerEvents: 'none' } }, title.text),
-          sub && React.createElement('text', { x: n.x + 14, y: n.y + 38, fontSize: 10.5, fill: GRAPH_PALETTE.sub, fontFamily: MONO, style: { pointerEvents: 'none' } }, sub.text),
+          React.createElement('text', { x: n.x + 14, y: n.y + (titled ? 21 : 31), fontSize: 12.5, fontWeight: 700, fill: n.exists ? P.title : P.sub, style: { pointerEvents: 'none' } }, title.text),
+          sub && React.createElement('text', { x: n.x + 14, y: n.y + 38, fontSize: 10.5, fill: P.sub, fontFamily: MONO, style: { pointerEvents: 'none' } }, sub.text),
           badges.map(([glyph, label, ink], i) => {
             const bx = n.x + NW - 8 - badgeWidth + i * (BADGE_W + 4);
             return React.createElement('g', { key: label, style: { pointerEvents: 'none' } },
-              React.createElement('rect', { x: bx, y: n.y + 5, width: BADGE_W, height: 13, rx: 6.5, ry: 6.5, fill: GRAPH_PALETTE.pill }),
+              React.createElement('rect', { x: bx, y: n.y + 5, width: BADGE_W, height: 13, rx: 6.5, ry: 6.5, fill: P.pill }),
               React.createElement('text', { x: bx + BADGE_W / 2, y: n.y + 15, fontSize: 9, fontWeight: 600, fill: ink, textAnchor: 'middle' }, `${glyph} ${label}`));
           }));
       });
-      return React.createElement('div', { 'data-graph': 'canvas', style: { display: 'flex', flexDirection: 'column', height, minHeight: 0, margin: '0 0 8px', borderRadius: 12, border: `1px solid ${GRAPH_PALETTE.border}`, background: GRAPH_PALETTE.canvas, overflow: 'hidden' } },
+      return React.createElement('div', { 'data-graph': 'canvas', style: { display: 'flex', flexDirection: 'column', height, minHeight: 0, margin: '0 0 8px', borderRadius: 12, border: `1px solid ${P.border}`, background: P.canvas, overflow: 'hidden' } },
         toolbar,
         React.createElement('div', { ref: viewportRef, 'data-graph': 'viewport', role: 'group', 'aria-label': t.graphLabel,
           onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp,
-          style: { position: 'relative', flex: '1 1 auto', minHeight: 0, ...GRAPH_DOTS, cursor: dragging ? 'grabbing' : 'grab', touchAction: 'none', overflow: 'hidden' } },
+          style: { position: 'relative', flex: '1 1 auto', minHeight: 0, ...dots, cursor: dragging ? 'grabbing' : 'grab', touchAction: 'none', overflow: 'hidden' } },
           React.createElement('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, style: { position: 'absolute', left: 0, top: 0, transformOrigin: '0 0', transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`, userSelect: 'none', display: 'block' } },
             defs, ...lanePaths, ...capsules, ...cards, ...hotLabels),
-          React.createElement('span', { style: { position: 'absolute', left: 8, bottom: 6, fontSize: 10, color: GRAPH_PALETTE.sub, pointerEvents: 'none', whiteSpace: 'nowrap' } }, onClose ? t.graphFullscreenClose : t.graphHint)));
+          React.createElement('span', { style: { position: 'absolute', left: 8, bottom: 6, fontSize: 10, color: P.sub, pointerEvents: 'none', whiteSpace: 'nowrap' } }, onClose ? t.graphFullscreenClose : t.graphHint)));
     }
 
     /** 「清理未用」确认浮层：列出未引用的文件（分类 + 是否占位），默认全选可取消；确认后批量删除。点外面 / Esc 关闭。 */
@@ -1787,6 +1949,20 @@ window.__ModuleLoader__.load({
       const bindCommands = tabInfo?.tab?.actions?.bindCommands;
       const tabVisible = tabInfo?.tab?.visible;
       const bridge = createBridge({ sessionId, commands, fileUpload });
+      // 主题兜底：把 readTheme 的结论写到根元素（data-wg-dark / data-wg-light），THEME_CSS 的变量表据此切换——宿主没给标记时靠
+      // 背景亮度 / 媒体查询推断，宿主显式浅色时 data-wg-light 还能压掉 @media 兜底。只改 DOM 不进 state，组件全靠 CSS 变量取色。
+      useEffect(() => {
+        const el = rootRef.current;
+        if (!el || typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+        const apply = () => { const { dark } = readTheme(); el.toggleAttribute('data-wg-dark', dark); el.toggleAttribute('data-wg-light', !dark); };
+        apply();
+        const observer = new MutationObserver(apply);
+        observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-ds-theme-source', 'data-theme', 'class', 'style'] });
+        observer.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme', 'data-theme', 'class', 'style'] });
+        const media = typeof matchMedia !== 'undefined' ? matchMedia('(prefers-color-scheme: dark)') : null;
+        media?.addEventListener?.('change', apply);
+        return () => { observer.disconnect(); media?.removeEventListener?.('change', apply); };
+      }, []);
 
       const load = useCallback((quiet) => {
         if (quiet) setUpdating(true); else setState({ phase: 'loading' });
@@ -2098,11 +2274,12 @@ window.__ModuleLoader__.load({
                 React.createElement('div', { style: { minWidth: 0 } }, chapterCard, otherCard, characterCard, assetsCard)));
       }
 
-      // 刷新中的旋转动画：inline style 写不了 @keyframes，整个面板只挂这一条
-      const KEYFRAMES = React.createElement('style', { key: 'webgal-style' }, '@keyframes webgal-spin{to{transform:rotate(360deg)}}.webgal-spin{animation:webgal-spin 1s linear infinite}');
-      // 根容器填满宿主的 .tabBody（flex 列、overflow hidden、不滚动）：顶栏固定，主区自己滚；脚本编辑页反过来——主区不滚，编辑器撑满
-      return React.createElement('div', { ref: rootRef, style: { display: 'flex', flexDirection: 'column', flex: '1 1 auto', minWidth: 0, minHeight: 0, fontSize: 13, lineHeight: 1.5, background: T.canvas, borderRadius: 12 } },
-        KEYFRAMES,
+      // 刷新中的旋转动画：inline style 写不了 @keyframes；主题变量表（.webgal-root 上的 --wg-*）和舞台尺寸规则也只能住在 <style> 里，整个面板就挂这一个
+      const STYLE = React.createElement('style', { key: 'webgal-style' }, `${THEME_CSS}@keyframes webgal-spin{to{transform:rotate(360deg)}}.webgal-spin{animation:webgal-spin 1s linear infinite}`);
+      // 根容器填满宿主的 .tabBody（flex 列、overflow hidden、不滚动）：顶栏固定，主区自己滚；脚本编辑页反过来——主区不滚，编辑器撑满。
+      // .webgal-root 是主题变量的作用域（THEME_CSS 按 data-wg-dark / 宿主标记切换）
+      return React.createElement('div', { ref: rootRef, className: 'webgal-root', style: { display: 'flex', flexDirection: 'column', flex: '1 1 auto', minWidth: 0, minHeight: 0, fontSize: 13, lineHeight: 1.5, background: T.canvas, borderRadius: 12 } },
+        STYLE,
         React.createElement('div', { style: view === 'script' && target ? SCRIPT_MAIN : MAIN }, content),
         lightbox && React.createElement(Lightbox, { ...lightbox, t, onClose: () => setLightbox(null) }));
     }
@@ -2130,6 +2307,12 @@ window.__ModuleLoader__.load({
       zoomView,
       focusView,
       fitText,
+      // 主题：变量表（明 / 暗）、深色判定纯函数与亮度解析，单测直接比对
+      WG,
+      THEME_CSS,
+      graphPalette,
+      themeFromMarkers,
+      luminance,
       apply(ctx) {
         // 在 apply 时把要用的服务都取出来绑好，之后的回调不再碰 ctx：
         // Cordis 上下文一旦失活，ctx.xxx 会抛 "cannot get required service in inactive context"，

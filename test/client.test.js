@@ -129,8 +129,8 @@ test('the overview renders the game frame, diagnostics, chapter rows, orphan sce
   // 行级联动：hover 浮现「从此幕试玩」；文件名旁「n 行」/「空」与 Lint 圆点；两张卡片各有 +
   assert.equal((html.match(/title="从此幕试玩"/g) ?? []).length, 3, 'every chapter and other-scene row has a play-from-here button');
   assert.match(html, /24 行/, 'line count next to the scene file');
-  assert.match(html, /style="[^"]*state-warn-primary[^"]*">空</, 'an empty scene is flagged 空');
-  assert.match(html, /<span title="1 个错误, 0 个警告" aria-label="1 个错误, 0 个警告" style="[^"]*state-error-primary/, 'a red dot carries the lint counts for the file');
+  assert.match(html, /style="[^"]*var\(--wg-warn\)[^"]*">空</, 'an empty scene is flagged 空');
+  assert.match(html, /<span title="1 个错误, 0 个警告" aria-label="1 个错误, 0 个警告" style="[^"]*var\(--wg-danger\)/, 'a red dot carries the lint counts for the file');
   assert.match(html, /title="新建章节"/);
   assert.match(html, /title="新建场景"/);
   // 页面已连上编辑器同步：预览卡片挂「已连接」胶囊，▶ 走 WebSocket 跳幕（不钉、不重载），重新加载按钮保持普通语义
@@ -182,9 +182,9 @@ test('without a running preview the top bar offers start, thumbnails and audio f
   assert.match(html, /title="0 个错误, 1 个警告"[^>]*><span[^>]*><svg.*?<\/svg>0<\/span><span[^>]*><svg.*?<\/svg>1<\/span>/, 'warnings ride along in amber');
   assert.match(html, /title="启动预览后可用"[^>]*disabled=""/, 'audio and thumbnails wait for the preview server');
   // 音频条目：占位标签与文件名同行（紧随其后），引用为 0 显示淡灰「未使用」
-  assert.match(html, /<code[^>]*>summer\.mp3<\/code><span style="[^"]*state-warn-primary[^"]*">占位<\/span>/, 'the placeholder tag sits next to the file name on the same line');
+  assert.match(html, /<code[^>]*>summer\.mp3<\/code><span style="[^"]*var\(--wg-warn\)[^"]*">占位<\/span>/, 'the placeholder tag sits next to the file name on the same line');
   assert.match(html, /未使用/, 'a zero-site reference shows 未使用');
-  assert.match(html, /<span style="color:var\(--dsw-alias-label-tertiary[^"]*\)">未使用<\/span>/, 'as a muted badge');
+  assert.match(html, /<span style="color:var\(--wg-text-3\)">未使用<\/span>/, 'as a muted badge');
   // 有未使用素材时资源卡标题栏出现「清理未用 (N)」：本例 sunset_sky / soyo / anon / summer 都没有引用位置 → 4
   assert.match(html, /title="清理未使用的素材"[^>]*><svg.*?<\/svg> 清理未用 \(4\)<\/button>/, 'the clean-unused button counts unreferenced assets');
   assert.doesNotMatch(html, /诊断 · /, 'no diagnostics card when there is nothing to report');
@@ -211,7 +211,7 @@ test('asset reference sites jump to the scene line, unused assets get a cleanup 
   assert.match(html, /清理未用 \(1\)<\/button>/, 'the clean-unused button counts unreferenced assets');
   const open = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 12: true });
   assert.match(open, /role="dialog" aria-label="清理未使用的素材"/, 'the cleanup popover opens from the title bar');
-  assert.match(open, /<input type="checkbox" style="[^"]*" checked=""\/><span style="[^"]*">figure<\/span><span style="[^"]*">anon\.png<\/span><span style="[^"]*state-warn-primary[^"]*">占位<\/span>/, 'lists kind + file, checked by default, with the placeholder tag');
+  assert.match(open, /<input type="checkbox" style="[^"]*" checked=""\/><span style="[^"]*">figure<\/span><span style="[^"]*">anon\.png<\/span><span style="[^"]*var\(--wg-warn\)[^"]*">占位<\/span>/, 'lists kind + file, checked by default, with the placeholder tag');
   assert.match(open, /删除选中的 1 个文件/, 'confirm names the picked count');
   // 画布：固定 280px 的点阵工程画布 + 工具栏（搜索 / 全部·仅异常 / 缩放 / 适应 / 全屏）+ 视口（首帧 1:1 停在 PAD，量到尺寸后再适应）
   assert.match(html, /<div data-graph="canvas" style="display:flex;flex-direction:column;height:280px;[^"]*border-radius:12px;border:1px solid #E2E8F0;background:#F8FAFC;overflow:hidden">/, 'the canvas is a fixed-height rounded container on the dot grid background');
@@ -233,13 +233,13 @@ test('asset reference sites jump to the scene line, unused assets get a cleanup 
   assert.match(loop, /d="M[^"]*C[^"]*L[^"]*C[^"]*"/, 'a backward edge is routed in three segments around the cards');
   assert.match(html, /<rect x="[^"]*" y="[^"]*" width="[\d.]+" height="16" rx="8" ry="8" fill="#FFFFFF" stroke="#E2E8F0"><\/rect><text[^>]*font-size="9\.5" font-weight="500" fill="#475569" text-anchor="middle">去天台<\/text>/, 'choose copy sits in a white capsule on the lane');
   const broken = lane('chapter1.txt', 'nowhere.txt');
-  assert.match(broken, /stroke="var\(--dsw-alias-state-error-primary[^"]*\)" stroke-width="1\.75"[^>]*stroke-dasharray="4 3" marker-end="url\(#webgal-arrow-1\)"/, 'broken edges are red dashed with their own arrowhead');
+  assert.match(broken, /stroke="var\(--wg-danger\)" stroke-width="1\.75"[^>]*stroke-dasharray="4 3" marker-end="url\(#webgal-arrow-1\)"/, 'broken edges are red dashed with their own arrowhead');
   // 节点卡：固定 172×52、左 3.5px 路线色条、12.5px 加粗标题 + 10.5px 等宽文件名、右上角微标；孤立琥珀虚线、缺失灰虚线
   const node = (file) => { const k = html.indexOf(`data-node="${file}"`); const next = html.indexOf('data-node="', k + 1); return html.slice(k, next < 0 ? html.indexOf('</svg>', k) : next); };
   assert.match(node('start.txt'), /data-role="start"[\s\S]*<rect x="16" y="[\d.]+" width="172" height="52" rx="10" ry="10" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1" filter="url\(#webgal-node-shadow\)"><\/rect><rect x="17" y="[\d.]+" width="3\.5" height="32" rx="1\.75" ry="1\.75" fill="#475569"><\/rect><text x="30" y="[\d.]+" font-size="12\.5" font-weight="700" fill="#1E293B"[^>]*>start\.txt<\/text>/, 'the entry has no outline title, so it shows the file name on one line over a slate bar');
   assert.match(node('start.txt'), /font-size="9" font-weight="600" fill="#475569" text-anchor="middle">▶ 入口<\/text>/, '▶ 入口 badge');
   assert.match(node('chapter1.txt'), /data-role="ending"[\s\S]*font-weight="700" fill="#1E293B"[^>]*>放学后<\/text><text[^>]*font-size="10\.5" fill="#94A3B8" font-family="[^"]*"[^>]*>chapter1\.txt<\/text>[\s\S]*font-size="9" font-weight="600" fill="#475569" text-anchor="middle">★ 终幕/, 'an outline chapter shows the Chinese title over the mono file name and the ★ 终幕 badge');
-  assert.match(node('chapter2.txt'), /data-role="orphan"[\s\S]*stroke="var\(--dsw-alias-state-warn-primary[^"]*\)" stroke-width="1" stroke-dasharray="4 3"[\s\S]*>⚠ 孤立<\/text>/, 'an orphan node is amber dashed with the ⚠ badge');
+  assert.match(node('chapter2.txt'), /data-role="orphan"[\s\S]*stroke="var\(--wg-warn\)" stroke-width="1" stroke-dasharray="4 3"[\s\S]*>⚠ 孤立<\/text>/, 'an orphan node is amber dashed with the ⚠ badge');
   assert.match(node('nowhere.txt'), /stroke="#94A3B8" stroke-width="1" stroke-dasharray="4 3"[\s\S]*font-weight="700" fill="#94A3B8"[^>]*>nowhere\.txt/, 'a missing node is grey dashed with de-emphasised text');
   assert.match(html, /aria-label="打开脚本 chapter1\.txt"[^>]*style="cursor:pointer/, 'nodes are keyboard-focusable buttons that open the script');
   // 折叠：记忆为关时只留展开按钮
@@ -364,7 +364,7 @@ test('the outline editor renders every story field on two-row character cards an
   assert.match(script, /chapter1\.txt:2/, 'diagnostics filtered to the open scene');
   assert.match(script, /title="收起"/, 'the list can be collapsed');
   // 行号槽：与 textarea 同行高；第 2 行有警告 → 标黄
-  assert.match(script, /aria-hidden="true" style="[^"]*line-height:20px[^"]*"><div style="[^"]*">1<\/div><div style="[^"]*state-warn-primary[^"]*">2<\/div><\/div>/, 'gutter numbers with the warning line tinted');
+  assert.match(script, /aria-hidden="true" style="[^"]*line-height:20px[^"]*"><div style="[^"]*">1<\/div><div style="[^"]*var\(--wg-warn\)[^"]*">2<\/div><\/div>/, 'gutter numbers with the warning line tinted');
   // 快捷插入条（加号是图标，title 说明用途）与预览
   for (const label of ['背景', '立绘', 'BGM', '语音', '分支']) assert.match(script, new RegExp(`title="插入 · ${label}"[^>]*><svg.*?</svg> ${label}</button>`), label);
   assert.match(script, /<a href="http:\/\/127\.0\.0\.1:7904\/" target="_blank"[^>]*>.*?预览<\/a>/, 'a running preview is one click away from the editor');
@@ -389,11 +389,11 @@ test('the outline editor renders every story field on two-row character cards an
   }
   assert.match(taStyle, /box-sizing:border-box/, 'textarea: border-box');
   assert.match(script, /<textarea[^>]*style="[^"]*background:transparent;color:transparent;[^"]*"/, 'textarea text is transparent (the layer shows through)');
-  assert.match(script, /<textarea[^>]*style="[^"]*caret-color:var\(--dsw-alias-label-primary[^"]*"/, 'caret stays visible');
+  assert.match(script, /<textarea[^>]*style="[^"]*caret-color:var\(--wg-text-1\)[^"]*"/, 'caret stays visible');
   // 语法着色：说话人琥珀加粗（本用例的 WebGAL:Hi 是对话）；注释斜体见舞台用例
-  assert.match(script, /<span data-tok="speaker" style="color:#(0F766E|1D4ED8|9D174D);font-weight:700">WebGAL<\/span>/, 'a speaker prefix is one of three bold hues');
-  assert.match(script, /<div data-line="1" data-kind="dialogue" style="height:20px;background:color-mix\(in srgb, var\(--dsw-alias-brand-primary[^"]*\) 10%, transparent\);border-radius:4px">/, 'the current line has a soft accent bar in the layer');
-  assert.match(script, /<div style="[^"]*color:var\(--dsw-alias-brand-primary[^"]*\);font-weight:700;[^"]*">1<\/div>/, 'the gutter emphasises the current line number');
+  assert.match(script, /<span data-tok="speaker" style="color:var\(--wg-tok-speaker-(a|b|c)\);font-weight:700">WebGAL<\/span>/, 'a speaker prefix is one of three bold hues');
+  assert.match(script, /<div data-line="1" data-kind="dialogue" style="height:20px;background:var\(--wg-current-line\);border-radius:4px">/, 'the current line has a soft accent bar in the layer');
+  assert.match(script, /<div style="[^"]*color:var\(--wg-accent\);font-weight:700;[^"]*">1<\/div>/, 'the gutter emphasises the current line number');
   assert.doesNotMatch(script, /Agent 改了这个文件/, 'no conflict banner without a conflict');
   assert.doesNotMatch(script, /启动预览|停止预览/, 'no overview controls leak into the editor');
 
@@ -484,18 +484,18 @@ test('the script editor shows a cursor-following stage beside the editor when th
   assert.match(dialogue, /background:rgba\(15, 23, 42, 0\.72\)[^"]*font-family:ui-monospace[^"]*">L6<\/span>/, 'line marker is a dark pill');
   assert.match(dialogue, /<span style="[^"]*background:rgba\(15, 23, 42, 0\.72\)[^"]*" title="bgm\/after_school\.wav">♪ after_school\.wav<\/span>/, 'bgm marker is a dark pill');
   // 状态条：浅灰圆角胶囊 + 槽位前缀，无硬边框
-  assert.match(dialogue, /background:var\(--dsw-alias-bg-layer-2[^"]*\)[^"]*">BG night_sky\.jpg<\/span>/, 'status bar: BG prefix');
+  assert.match(dialogue, /background:var\(--wg-row\)[^"]*">BG night_sky\.jpg<\/span>/, 'status bar: BG prefix');
   // Token 级着色：指令深蓝加粗、目标（文件名 / label / choose 的 :target）紫罗兰、flag 青蓝、说话人按名字哈希取三色之一加粗、
   // 台词正文纯黑、旁白 / intro 正文板岩灰、结构符与注释浅灰；行级底色：演出冷蓝、流程暖紫
-  assert.match(dialogue, /<span data-tok="command" style="color:#2563EB;font-weight:700">changeBg<\/span><span data-tok="structure" style="color:#94A3B8">:<\/span><span data-tok="target" style="color:#7C3AED">night_sky\.jpg<\/span>/, 'command / colon / asset name');
-  assert.match(dialogue, /<span data-tok="flag" style="color:#0284C7"> -next<\/span><span data-tok="structure" style="color:#94A3B8">;<\/span>/, 'flags cyan, semicolon grey');
-  assert.match(dialogue, /<span data-tok="target" style="color:#7C3AED">soyo\.png<\/span><span data-tok="flag" style="color:#0284C7"> -left -id=soyo<\/span>/, '-id=… is a flag, the file name is a target');
-  assert.match(dialogue, /<span data-tok="comment" style="color:#94A3B8;font-style:italic">; 注释<\/span>/, 'comment lines are grey italics');
-  assert.match(dialogue, /<span data-tok="speaker" style="color:#(0F766E|1D4ED8|9D174D);font-weight:700">祥子<\/span><span data-tok="structure" style="color:#94A3B8">:<\/span><span data-tok="text" style="color:#0F172A">今天天气真好。<\/span>/, 'a named speaker is one of three bold hues; its colon is grey; dialogue body is near-black');
-  assert.match(dialogue, /data-tok="command" style="color:#2563EB;font-weight:700">choose<\/span><span data-tok="structure" style="color:#94A3B8">:<\/span><span data-tok="text" style="color:#0F172A">去天台<\/span><span data-tok="structure" style="color:#94A3B8">:<\/span><span data-tok="target" style="color:#7C3AED">label_a<\/span><span data-tok="structure" style="color:#94A3B8">\|<\/span><span data-tok="text" style="color:#0F172A">留在教室<\/span><span data-tok="structure" style="color:#94A3B8">:<\/span><span data-tok="target" style="color:#7C3AED">chapter2\.txt<\/span>/, 'choose: option text plain, | and : grey, each :target violet');
+  assert.match(dialogue, /<span data-tok="command" style="color:var\(--wg-tok-command\);font-weight:700">changeBg<\/span><span data-tok="structure" style="color:var\(--wg-tok-struct\)">:<\/span><span data-tok="target" style="color:var\(--wg-tok-target\)">night_sky\.jpg<\/span>/, 'command / colon / asset name');
+  assert.match(dialogue, /<span data-tok="flag" style="color:var\(--wg-tok-flag\)"> -next<\/span><span data-tok="structure" style="color:var\(--wg-tok-struct\)">;<\/span>/, 'flags cyan, semicolon grey');
+  assert.match(dialogue, /<span data-tok="target" style="color:var\(--wg-tok-target\)">soyo\.png<\/span><span data-tok="flag" style="color:var\(--wg-tok-flag\)"> -left -id=soyo<\/span>/, '-id=… is a flag, the file name is a target');
+  assert.match(dialogue, /<span data-tok="comment" style="color:var\(--wg-tok-struct\);font-style:italic">; 注释<\/span>/, 'comment lines are grey italics');
+  assert.match(dialogue, /<span data-tok="speaker" style="color:var\(--wg-tok-speaker-(a|b|c)\);font-weight:700">祥子<\/span><span data-tok="structure" style="color:var\(--wg-tok-struct\)">:<\/span><span data-tok="text" style="color:var\(--wg-tok-text\)">今天天气真好。<\/span>/, 'a named speaker is one of three bold hues; its colon is grey; dialogue body is near-black');
+  assert.match(dialogue, /data-tok="command" style="color:var\(--wg-tok-command\);font-weight:700">choose<\/span><span data-tok="structure" style="color:var\(--wg-tok-struct\)">:<\/span><span data-tok="text" style="color:var\(--wg-tok-text\)">去天台<\/span><span data-tok="structure" style="color:var\(--wg-tok-struct\)">:<\/span><span data-tok="target" style="color:var\(--wg-tok-target\)">label_a<\/span><span data-tok="structure" style="color:var\(--wg-tok-struct\)">\|<\/span><span data-tok="text" style="color:var\(--wg-tok-text\)">留在教室<\/span><span data-tok="structure" style="color:var\(--wg-tok-struct\)">:<\/span><span data-tok="target" style="color:var\(--wg-tok-target\)">chapter2\.txt<\/span>/, 'choose: option text plain, | and : grey, each :target violet');
   // 行级底色：changeBg 行冷蓝、choose / label 行暖紫；对话 / 旁白行无底色
-  assert.match(dialogue, /data-kind="media" style="height:20px;background:rgba\(37, 99, 235, 0\.045\)/, 'media lines get a cool-blue tint');
-  assert.match(dialogue, /data-kind="flow" style="height:20px;background:(color-mix\(in srgb, var\(--dsw-alias-brand-primary[^"]*\) 10%, transparent\)|rgba\(124, 58, 237, 0\.05\))/, 'flow lines get a warm-purple tint (or the current-line bar when the cursor is on them)');
+  assert.match(dialogue, /data-kind="media" style="height:20px;background:var\(--wg-tint-media\)/, 'media lines get a cool-blue tint');
+  assert.match(dialogue, /data-kind="flow" style="height:20px;background:(var\(--wg-current-line\)|var\(--wg-tint-flow\))/, 'flow lines get a warm-purple tint (or the current-line bar when the cursor is on them)');
   // 对话行本身无底色（本例里第 6 行正是光标行，所以看到的是当前行底条；旁白行第 7 行证明无 tint）
   assert.match(dialogue, /data-kind="narration" style="height:20px;border-radius:4px">/, 'narration lines carry no tint');
   assert.doesNotMatch(dialogue, /data-kind="dialogue" style="[^"]*rgba\(37, 99, 235/, 'dialogue lines never get the media tint');
@@ -542,9 +542,9 @@ test('the script editor shows a cursor-following stage beside the editor when th
   assert.match(src, /const MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, 'PingFang SC', 'Microsoft YaHei', monospace";/, 'the font stack carries explicit CJK fallbacks so <textarea> and <pre> never diverge on Chinese glyphs');
   // 统一上下双卡片：上方预览卡（白底圆角 + 剧场衬底，高度由分隔条控制），舞台按高度反向定尺寸（height:100% + 16:9 + max-width:100%，居中），
   // 控件与资源胶囊在舞台正下方居中；下方编辑器卡 flex:1、min-height 220，保留自己的滚动
-  const CARD = '<div style="[^"]*flex:none;[^"]*border-radius:12px;[^"]*background:var\\(--dsw-alias-bg-layer-1[^"]*\\)[^"]*"><div style="[^"]*border-radius:8px;[^"]*background:#F1F5F9[^"]*"><div role="img" aria-label="第 6 行的舞台" style="position:relative;height:100%;aspect-ratio:16 ?\\/ ?9;max-width:100%;margin:0 auto';
+  const CARD = '<div style="[^"]*flex:none;[^"]*border-radius:12px;[^"]*background:var\\(--wg-card\\)[^"]*"><div style="[^"]*border-radius:8px;[^"]*background:var\\(--wg-theatre\\)[^"]*gap:4px[^"]*"><div style="[^"]*flex:1 1 0;min-height:0;[^"]*container-type:size[^"]*"><div role="img" aria-label="第 6 行的舞台" class="wg-stage-frame" style="position:relative;aspect-ratio:16 ?\\/ ?9;';
   const stacked = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 500, 14: true, 15: false, 16: 5, 17: 'background', 18: 'left', 19: true, 20: null, 21: false });
-  assert.match(stacked, new RegExp(CARD), 'narrow: white preview card + theatre backdrop; the stage is sized from the available height (no fixed 220px, no min(100%,720px) cap)');
+  assert.match(stacked, new RegExp(CARD), 'narrow: card-coloured preview card + theatre backdrop; the stage sits in a size container so it is sized from the height left over by the control row');
   assert.match(stacked, /flex:none;height:220px;display:flex;flex-direction:column/, 'narrow default preview height is 220px');
   assert.match(stacked, /justify-content:center;gap:4px;font-size:11px;flex:none"><span style="[^"]*">BG night_sky\.jpg<\/span>/, 'effective-asset pills are centred under the stage');
   assert.match(stacked, /title="上一行"/);
@@ -594,7 +594,7 @@ test('tokenizeLine splits a line into semantic tokens that concatenate back to t
   assert.deepEqual(['changeBg:a.jpg;', 'choose:A:x;', 'label:x;', '爱音:你好;', ':旁白;', '; 注释', 'intro:一|二;', 'setVar:a=1;'].map(lineKind), ['media', 'flow', 'flow', 'dialogue', 'narration', 'comment', 'flow', 'flow']);
   // 说话人哈希：确定性且落在三种色相内
   const palette = new Set(['祥子', '爱音', '素世', 'WebGAL'].map((n) => speakerColor(n)));
-  assert.ok(palette.size >= 2 && [...palette].every((c) => ['#0F766E', '#1D4ED8', '#9D174D'].includes(c)), 'different speakers spread over the three hues');
+  assert.ok(palette.size >= 2 && [...palette].every((c) => ['var(--wg-tok-speaker-a)', 'var(--wg-tok-speaker-b)', 'var(--wg-tok-speaker-c)'].includes(c)), 'different speakers spread over the three hues');
   assert.deepEqual(k('choose:去天台:chapter2_soyo.txt|留在教室:label_a;'), ['command:choose', 'structure::', 'text:去天台', 'structure::', 'target:chapter2_soyo.txt', 'structure:|', 'text:留在教室', 'structure::', 'target:label_a', 'structure:;'], 'choose: each :target violet, option text plain, | grey');
   assert.deepEqual(k('label:home;'), ['command:label', 'structure::', 'target:home', 'structure:;'], 'a label name is a target');
   assert.deepEqual(k('; 注释行'), ['comment:; 注释行']);
@@ -651,22 +651,27 @@ test('subscribeChanges stops the follower through a bound dispose and survives a
 
 test('static review guards: theme tokens exist, one grid only in the wide branch, four semantic colors, state sync without banners', () => {
   const src = readFileSync(SOURCE, 'utf8');
+  const THEATRE_HEX = new Set(['#fff', '#eee', '#f5f5f5', '#111722', '#111', '#0F172A', '#000']);
   // 只用宿主 design-platform.css / Theme inspect 里真实存在的 token（已逐一核实），fallback 是浅色设计稿值
   const used = [...new Set([...src.matchAll(/var\((--dsw-alias-[a-z0-9-]+)(?:,[^)]*)?\)/g)].map((m) => m[1]))];
   assert.ok(used.length >= 10);
   for (const token of used) assert.ok(/--dsw-alias-(state-error-primary|state-success-primary|state-warn-primary|button-primary-hover|label-on-color|label-primary|label-secondary|label-tertiary|bg-layer-1|bg-layer-2|border-l2|brand-primary|interactive-bg-hover)$/.test(token), `unexpected token ${token}`);
   assert.ok(!/--dsw-alias-color-/.test(src), 'no made-up --dsw-alias-color-* names');
-  // 语法着色的六个语义色是设计稿字面值（用户指定、白底对比度已核），不走主题 token；其余 hex 必须在 var() fallback 里
-  assert.ok(!/#[0-9a-fA-F]{3,8}\)/.test(src.replace(/var\([^)]*\)/g, '').replace(/tok(Command|Target|Flag|SpeakerA|SpeakerB|SpeakerC|Text|Narration|Struct): '#[0-9A-F]{6}',/g, '').replace(/background: '#F1F5F9'/g, '')), 'every hex outside the syntax palette and the theatre backdrop lives in a var() fallback');
-  // 分支图画布的固定设计值（点阵画布不随主题翻转）只许住在 GRAPH_PALETTE 里，其余代码不得散落这些字面值
-  const outsidePalette = src.replace(/var\([^)]*\)/g, '').replace(/const GRAPH_PALETTE = \{[^\n]*\};/, '').replace(/tok(Command|Target|Flag|SpeakerA|SpeakerB|SpeakerC|Text|Narration|Struct): '#[0-9A-F]{6}',/g, '').replace(/background: '#F1F5F9'/g, '');
-  assert.doesNotMatch(outsidePalette, /#(F8FAFC|CBD5E1|E2E8F0|1E293B|94A3B8|475569|F1F5F9|0F172A|2563EB|0D9488|E11D48|D97706|7C3AED|0284C7)\b/i, 'graph design values live in GRAPH_PALETTE only (route colours come from the Host)');
-  // 画布 / 卡片：输入框和次级按钮用卡片底色 + border-l2
+  // hex 字面值只许住在三处：WG 变量表（明 / 暗）、分支图配色表 GRAPH_COLORS、var() fallback；
+  // 舞台 / 灯箱 / 游戏帧是不随主题变化的固定深色剧场（角色名胶囊锁定浅底深字），另列白名单
+  const stripped = src
+    .replace(/const WG = \{[\s\S]*?\n    \};\n/, '')
+    .replace(/const GRAPH_COLORS = \{[\s\S]*?\n    \};\n/, '')
+    .replace(/var\([^)]*\)/g, '')
+    .replace(/'(#[0-9a-fA-F]{3,8})'/g, (m, hex) => (THEATRE_HEX.has(hex) ? "''" : m));
+  assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(stripped), 'every other hex lives in the WG / GRAPH_COLORS tables or a var() fallback');
+  // 画布 / 卡片：输入框和次级按钮用卡片底色 + border-l2；全部颜色只经 --wg-* 变量
   assert.match(src, /field: \{.*background: T\.card/);
   assert.match(src, /textarea: \{.*background: T\.card/);
   assert.match(src, /const fill = primary \? T\.accent : T\.card/);
-  assert.match(src, /canvas: 'var\(--dsw-alias-bg-layer-2/);
-  assert.match(src, /card: 'var\(--dsw-alias-bg-layer-1/);
+  assert.match(src, /canvas: 'var\(--wg-canvas\)'/);
+  assert.match(src, /card: 'var\(--wg-card\)'/);
+  assert.doesNotMatch(src, /\bT = \{[^}]*--dsw-alias/, 'components never touch host tokens directly; only the WG tables do');
   assert.ok(src.split('\n').filter((l) => l.includes('T.label3')).length >= 4, 'tertiary label stays on de-emphasised things (idle trash, image placeholder, gutter numbers, comments, semicolons, tray kind prefix)');
   // 脚本编辑器：行号槽与 textarea 共用一个行高常量，滚动同步走 scrollTop，主区不滚；语音用 -file 参数而不是自造的 vocal: 指令
   assert.ok(!/saveHint/.test(src), 'no teaching copy under the editor');
@@ -717,4 +722,58 @@ test('static review guards: theme tokens exist, one grid only in the wide branch
   // 缓存穿透：素材 URL 带 ?v=<mtime>；音频 url 变化先停再 load
   assert.match(src, /const assetUrl = \(baseUrl, rel, version\) =>/, 'asset URLs carry a version');
   assert.match(src, /if \(!el\.paused\) el\.pause\(\);\s*el\.load\(\);/, 'a replaced clip stops and reloads instead of finishing the old buffer');
+});
+
+test('theme: --wg-* variables flip with the host dark markers, dark syntax tokens are high-contrast, and the panel root scopes them', () => {
+  const mod = loadClientSpec().factory(requireReact);
+  const { WG, THEME_CSS: cssText, graphPalette, themeFromMarkers, luminance } = mod;
+  const THEME_CSS = cssText.trim();
+  const src = readFileSync(SOURCE, 'utf8');
+  assert.deepEqual(Object.keys(WG.dark).sort(), Object.keys(WG.light).sort(), 'light and dark define the same variable set');
+  for (const name of Object.keys(WG.light)) assert.ok(src.includes(`var(${name})`), `${name} is consumed through T`);
+  // 深色语法高亮：台词正文亮白、旁白亮灰、说话人三种柔和亮色、指令亮蓝、目标亮紫、flag 亮青、结构符 / 注释中灰
+  assert.deepEqual([WG.light['--wg-tok-text'], WG.dark['--wg-tok-text']], ['#0F172A', '#F1F5F9'], 'dialogue body: near-black on light, bright white on dark');
+  assert.equal(WG.dark['--wg-tok-narration'], '#94A3B8');
+  assert.deepEqual([WG.dark['--wg-tok-speaker-a'], WG.dark['--wg-tok-speaker-b'], WG.dark['--wg-tok-speaker-c']], ['#2DD4BF', '#60A5FA', '#F472B6']);
+  assert.deepEqual([WG.dark['--wg-tok-command'], WG.dark['--wg-tok-target'], WG.dark['--wg-tok-flag'], WG.dark['--wg-tok-struct']], ['#60A5FA', '#C084FC', '#38BDF8', '#64748B']);
+  assert.deepEqual([WG.light['--wg-tok-command'], WG.light['--wg-tok-text']], ['#2563EB', '#0F172A'], 'the light palette is unchanged');
+  // 行级底色与当前行：深色下用半透明提亮叠加
+  assert.deepEqual([WG.dark['--wg-tint-media'], WG.dark['--wg-tint-flow'], WG.dark['--wg-current-line']], ['rgba(96, 165, 250, 0.09)', 'rgba(192, 132, 252, 0.10)', 'rgba(255, 255, 255, 0.08)']);
+  assert.deepEqual([WG.light['--wg-tint-media'], WG.light['--wg-tint-flow']], ['rgba(37, 99, 235, 0.045)', 'rgba(124, 58, 237, 0.05)']);
+  // 配对色：深色下宿主品牌色近白，主按钮 / 胶囊上的字必须是深色；禁用态显式配色；剧场衬底随主题
+  assert.deepEqual([WG.light['--wg-on-accent'], WG.dark['--wg-on-accent']], ['#FFFFFF', '#0F1115']);
+  assert.deepEqual([WG.dark['--wg-disabled-bg'], WG.dark['--wg-disabled-text']], ['#2C2C2E', '#7C8596']);
+  assert.deepEqual([WG.light['--wg-theatre'], WG.dark['--wg-theatre']], ['#F1F5F9', '#111318']);
+  assert.match(WG.dark['--wg-accent'], /^var\(--dsw-alias-brand-primary/, 'surfaces and text still map to the host tokens, which already flip');
+  // THEME_CSS：根作用域 + 六条宿主深色标记 + 媒体兜底（显式浅色 / data-wg-light 时让位）+ 舞台容器尺寸规则
+  assert.match(THEME_CSS, /^\.webgal-root\{--wg-canvas:var\(--dsw-alias-bg-layer-2, #F7F8FA\);/);
+  for (const selector of ['body[data-ds-dark-theme] .webgal-root', 'html.dark .webgal-root', 'body.dark .webgal-root', 'html[data-theme="dark"] .webgal-root', 'body[data-theme="dark"] .webgal-root', '.webgal-root[data-wg-dark]']) assert.ok(THEME_CSS.includes(selector), selector);
+  assert.match(THEME_CSS, /@media \(prefers-color-scheme:dark\)\{html:not\(\[data-ds-theme-source="light"\]\) body:not\(\[data-ds-dark-theme\]\) \.webgal-root:not\(\[data-wg-light\]\)\{--wg-canvas:/);
+  assert.match(THEME_CSS, /\.wg-stage-frame\{width:100%\}\s*@supports \(width:1cqw\)\{\.wg-stage-frame\{width:min\(100cqw,calc\(100cqh \* 16 \/ 9\)\)\}\}/);
+  // 判定矩阵：宿主标记优先；显式浅色永不翻转；没有标记按背景亮度（< 0.4），再退到系统偏好
+  assert.deepEqual(themeFromMarkers({ bodyDark: true, source: 'light' }), { dark: true, explicit: true }, 'the DSH body attribute wins');
+  for (const markers of [{ source: 'dark' }, { htmlDark: true }, { bodyDarkClass: true }, { dataTheme: 'dark' }, { colorScheme: 'dark', mediaDark: false }]) assert.deepEqual(themeFromMarkers(markers), { dark: true, explicit: true }, JSON.stringify(markers));
+  for (const markers of [{ source: 'light', mediaDark: true, bgLuminance: 0.02 }, { dataTheme: 'light' }, { colorScheme: 'light' }]) assert.deepEqual(themeFromMarkers(markers), { dark: false, explicit: true }, `explicit light never flips: ${JSON.stringify(markers)}`);
+  assert.deepEqual(themeFromMarkers({ source: 'system', bgLuminance: 0.03 }), { dark: true, explicit: false }, 'no marker: judge by the host background luminance');
+  assert.deepEqual(themeFromMarkers({ source: 'system', bgLuminance: 0.8 }), { dark: false, explicit: false });
+  assert.deepEqual(themeFromMarkers({ mediaDark: true }), { dark: true, explicit: false }, 'last resort: the OS preference');
+  assert.deepEqual(themeFromMarkers({}), { dark: false, explicit: false });
+  assert.ok(Math.abs(luminance('rgb(35, 35, 36)') - 0.017) < 0.005, 'relative luminance of the dark card surface');
+  assert.equal(luminance('rgb(255, 255, 255)'), 1);
+  assert.equal(luminance('transparent'), null);
+  // 分支图配色随主题：深色下点阵 / 卡片 / 文字换成深底浅字；路线主干色不变
+  const light = graphPalette(false);
+  const dark = graphPalette(true);
+  assert.notEqual(light.card, dark.card);
+  assert.equal(dark.title, '#E5E9F0');
+  assert.equal(light.trunk, dark.trunk);
+  // 根元素带 .webgal-root（变量作用域），<style> 里带着变量表
+  const html = renderLoaded(RUNNING, { 0: { status: RUNNING, path: 'examples/ansugar/.webgal-status.json' } });
+  assert.match(html, /<div class="webgal-root" style="/);
+  assert.match(html, /<style>\n?\.webgal-root\{--wg-canvas:var\(--dsw-alias-bg-layer-2, #F7F8FA\);/, 'the variable table ships inside the panel <style>');
+  // 舞台：角色名胶囊锁定浅底深字；舞台占位是尺寸容器，控制条 flex-shrink:0
+  assert.match(src, /const SPEAKER_PILL = \{[^}]*background: 'rgba\(248, 250, 252, 0\.94\)', color: '#0F172A'/, 'the speaker pill pairs a light fill with an explicit dark text');
+  assert.match(src, /flex: '1 1 0', minHeight: 0, width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', containerType: 'size', overflow: 'hidden' \}/, 'the stage holder is a size container that eats the height left over by the controls');
+  assert.match(src, /className: 'wg-stage-frame',\s*style: \{ position: 'relative', aspectRatio: '16 \/ 9', borderRadius: 8, overflow: 'hidden', background: '#111722', flex: 'none' \}/, 'the stage frame keeps 16:9 and is sized by the container units');
+  assert.ok((src.match(/\{ display: 'flex', alignItems: 'center', gap: 6, flex: 'none' \}|justifyContent: 'center', gap: 4, fontSize: 11, flex: 'none'/g) ?? []).length === 2, 'step bar and asset pills never shrink');
 });
