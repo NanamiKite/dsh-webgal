@@ -204,11 +204,17 @@ test('the overview layout has three widths: a height-capped single column below 
     assert.match(html, /<code style="[^"]*white-space:nowrap;min-width:auto;[^"]*flex:none[^"]*">soyo<\/code>/, `${width}px: the character id tag never shrinks`);
   }
   const wide = render(RUNNING, 1400);
-  assert.match(wide, /grid-template-columns:minmax\(0, 1fr\) minmax\(440px, 520px\)/, '1400px with a running preview: two columns, management column 440–520px');
-  assert.match(wide, /<div style="min-width:0;position:sticky;top:54px;align-self:start">/, 'the preview column is sticky under the 44px top bar');
+  assert.match(wide, /grid-template-columns:minmax\(0, 1fr\) minmax\(440px, 520px\)/, '1400px with a running preview: two columns, right column 440–520px');
+  assert.doesNotMatch(wide, /position:sticky;top:54px/, 'the preview column is in natural flow, so it never covers the chapter card while scrolling');
   assert.match(wide, /max-height:calc\(100vh - 220px\)/, 'and its theatre may grow with the viewport height');
+  // 双栏归属：左 = 预览 → 章节 → 诊断，右 = 其他场景 → 人物 → 资源（按 <h4> 标题出现顺序）
+  const titles = (html) => [...html.matchAll(/<h4 style="[^"]*">([^<]*)<\/h4>/g)].map((m) => m[1].replace(/ · .*$/, '').replace(/WebGAL.*/, 'WebGAL'));
+  assert.deepEqual(titles(wide), ['WebGAL', '章节', '诊断', '其他场景', '人物', '资源'], 'wide: chapters move under the preview on the left; the right column stacks other scenes, characters and assets');
+  assert.match(wide, /<div style="display:grid;grid-template-columns:1fr;gap:8px">/, 'in the narrow right column every asset category stacks on a single column');
   const idle = render(noPreview, 1400);
   assert.doesNotMatch(idle, /grid-template-columns|position:sticky;top:54px/, '1400px without a running preview stays single-column (nothing to put beside)');
+  assert.deepEqual(titles(render(RUNNING, 500)), ['WebGAL', '诊断', '章节', '其他场景', '人物', '资源'], 'narrow: preview → diagnostics → chapters → other scenes → characters → assets, unchanged');
+  assert.match(render(RUNNING, 500), /<div style="display:flex;flex-wrap:wrap;gap:8px">/, 'single column keeps the wrapping two-per-row asset grid');
 });
 
 test('asset reference sites jump to the scene line, unused assets get a cleanup popover, and the story graph renders as an LR route canvas', () => {
@@ -758,11 +764,12 @@ test('static review guards: theme tokens exist, one grid only in the wide branch
   assert.doesNotMatch(src, /changeBg:background\/\$\{f\}|changeFigure:figure\/\$\{file\}|bgm:bgm\/\$\{f\}/, 'no doubled directory prefix');
   // 单列是默认布局；grid 只出现在「预览在跑且容器 ≥ 1080」的概览双栏分支里
   const grids = src.split('\n').filter((line) => /gridTemplateColumns/.test(line));
-  assert.equal(grids.length, 1, 'single grid: the two-column overview branch');
-  assert.match(grids[0], /wide \? \{/);
+  assert.equal(grids.length, 2, 'two grids: the overview columns and the single-column asset stack in the right column');
+  assert.ok(grids.every((line) => /wide \? \{/.test(line)), 'both grids exist only in the two-column branch');
   assert.match(src, /const wide = width >= TWO_COLUMN_WIDTH && view === 'overview' && !!s\.preview/, 'two columns only when the preview runs and the container is ≥ 1080');
-  assert.match(src, /gridTemplateColumns: 'minmax\(0, 1fr\) minmax\(440px, 520px\)'/, 'the management column keeps 440–520px instead of being squeezed to 30%');
-  assert.match(src, /position: 'sticky', top: 54, alignSelf: 'start'/, 'the preview column follows the scroll (sticky bar 44px + 10px gap)');
+  assert.match(src, /gridTemplateColumns: 'minmax\(0, 1fr\) minmax\(440px, 520px\)'/, 'the right column keeps 440–520px');
+  assert.match(src, /gridTemplateColumns: '1fr', gap: 8 \}/, 'asset categories stack in a single column inside the right column');
+  assert.doesNotMatch(src, /position: 'sticky', top: 54/, 'the preview column is not sticky: it scrolls in natural flow above the chapter card');
   assert.match(src, /maxHeight: cap, overflow: 'hidden'/, 'the single-column preview theatre is height-capped');
   assert.match(src, /const cap = tall \? 'calc\(100vh - 220px\)' : 'clamp\(220px, 42vh, 400px\)'/, 'clamp(220px, 42vh, 400px) in one column, viewport-bound in two');
   assert.match(src, /aspectRatio: '16 \/ 9'/, 'game frame keeps the 16:9 aspect instead of stretching');

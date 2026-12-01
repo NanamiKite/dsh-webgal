@@ -2396,14 +2396,15 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
                 rel && React.createElement(FigureThumb, { name: c.figure, url: figureFiles.has(rel.slice('figure/'.length)) ? assetUrl(s.preview, rel, s.assetMtimes?.[rel]) : null }));
             });
         const characterCard = React.createElement(Card, { title: `${t.characters} · ${characters.length}`, actions: React.createElement(IconButton, { label: t.addCharacter, onClick: () => switchTab('outline', { addCharacter: true }) }, ICONS.plus) }, characterRows);
-        // 资源卡：有未使用素材时标题栏给「清理未用 (N)」；确认浮层挂在标题栏下方
+        // 资源卡：有未使用素材时标题栏给「清理未用 (N)」；确认浮层挂在标题栏下方。
+        // 双栏时它在右侧窄栏里：分类强制单列纵向（grid 1fr），文件名 / 描述 / N 处引用完整可读；单栏下保持按宽度自动换行的双列
         const assetsCard = React.createElement(Card, { title: t.assets, actions:
             unusedAssets.length > 0
               ? React.createElement('span', { style: { position: 'relative', display: 'inline-flex' } },
                   React.createElement(Button, { title: t.cleanupTitle, onClick: () => setCleanupOpen((v) => !v) }, ICONS.trash, ' ', t.cleanupUnused(unusedAssets.length)),
                   cleanupOpen && React.createElement(CleanupPopover, { items: unusedAssets, t, busy, onConfirm: cleanupUnused, onClose: () => setCleanupOpen(false) }))
               : null },
-          React.createElement('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8 } },
+          React.createElement('div', { style: wide ? { display: 'grid', gridTemplateColumns: '1fr', gap: 8 } : { display: 'flex', flexWrap: 'wrap', gap: 8 } },
             ASSET_KINDS.map((kind) => React.createElement(AssetZone, { key: kind, kind, files: assetFiles(kind), sources: s.assetSources ?? {}, descriptions: assetDescriptions, refs: assetRefs, mtimes: s.assetMtimes ?? {}, accept: ACCEPT[kind], busy, t, baseUrl: s.preview, onImport: importAssets, onDelete: (rel) => deleteAsset(kind, rel), onEnlarge: setLightbox, onJumpRef: jumpToRef }))));
 
         const body = view === 'script' && target
@@ -2427,9 +2428,11 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
           : React.createElement(React.Fragment, null,
               topBar,
               React.createElement(ErrorBanner, { notice, t, onDismiss: () => setNotice(null) }),
+              // 单栏：预览 → 章节 → 其他场景 → 人物 → 资源。双栏（预览在跑且 ≥ 1080）：左 = 预览 → 章节（含分支图）→ 诊断，自然文档流不吸顶，
+              // 分支图在宽列里以更大比例适应；右 = 其他场景 → 人物 → 资源，两栏高度更均衡
               React.createElement('div', { style: wide ? { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(440px, 520px)', gap: 10, alignItems: 'start' } : undefined },
-                React.createElement('div', { style: wide ? { minWidth: 0, position: 'sticky', top: 54, alignSelf: 'start' } : { minWidth: 0 } }, previewCard, diagnosticsCard),
-                React.createElement('div', { style: { minWidth: 0 } }, chapterCard, otherCard, characterCard, assetsCard)));
+                React.createElement('div', { style: { minWidth: 0 } }, previewCard, ...(wide ? [chapterCard, diagnosticsCard] : [diagnosticsCard, chapterCard, otherCard, characterCard, assetsCard])),
+                wide && React.createElement('div', { style: { minWidth: 0 } }, otherCard, characterCard, assetsCard)));
       }
 
       // 刷新中的旋转动画：inline style 写不了 @keyframes；主题变量表（.webgal-root 上的 --wg-*）和舞台尺寸规则也只能住在 <style> 里，整个面板就挂这一个
