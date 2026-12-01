@@ -84,8 +84,8 @@ window.__ModuleLoader__.load({
         graphLabel: '剧情分支图', graphToggle: '分支图', graphOrphan: '孤立：从入口不可达', graphMissing: '缺失：磁盘上没有这个文件', graphEnding: '终幕',
         graphStartShort: '入口', graphBranchShort: '分支', graphOrphanShort: '孤立',
         graphSearch: '搜索节点…', graphNoMatch: '无匹配', graphAll: '全部', graphIssues: '仅异常',
-        graphZoomOut: '缩小', graphZoomIn: '放大', graphZoomActual: '实际大小（100%，聚焦入口）', graphZoomFit: '适应画布',
-        graphFullscreen: '全屏展开', graphFullscreenClose: '退出全屏（Esc）', graphHint: '拖拽平移 · Ctrl + 滚轮缩放 · 点节点打开脚本',
+        graphZoomOut: '缩小', graphZoomIn: '放大', graphZoomActual: '实际大小（100%，聚焦入口）', graphZoomFit: '适应画布（完整显示，不超过 100%）',
+        graphFullscreen: '全屏展开（Esc 关闭）', graphFullscreenClose: '退出全屏（Esc）', graphHint: '拖拽平移 · Ctrl + 滚轮缩放 · 点节点打开脚本 · 点连线 / 选项胶囊跳到那一行 · 节点上 ▶ 从此幕试玩',
         prevLine: '上一行', nextLine: '下一行', playFrom: '从此幕试玩', playFromLineLabel: '从此行试玩', playFromLine: (line) => `从第 ${line} 行开始试玩`, audioTab: '音频', slot: '槽位',
         dragPreview: '拖动调整预览高度 · 双击恢复默认',
         branchLabels: '本文件的 label', branchScenes: '其他场景', noLabels: '还没有 label: 行',
@@ -147,8 +147,8 @@ window.__ModuleLoader__.load({
         graphLabel: 'Story branch graph', graphToggle: 'Graph', graphOrphan: 'orphan: unreachable from the entry', graphMissing: 'missing: not on disk', graphEnding: 'end',
         graphStartShort: 'start', graphBranchShort: 'branch', graphOrphanShort: 'orphan',
         graphSearch: 'Find a node…', graphNoMatch: 'no match', graphAll: 'All', graphIssues: 'Issues only',
-        graphZoomOut: 'Zoom out', graphZoomIn: 'Zoom in', graphZoomActual: 'Actual size (100%, focus the entry)', graphZoomFit: 'Fit to canvas',
-        graphFullscreen: 'Expand fullscreen', graphFullscreenClose: 'Exit fullscreen (Esc)', graphHint: 'Drag to pan · Ctrl + wheel to zoom · click a node to open it',
+        graphZoomOut: 'Zoom out', graphZoomIn: 'Zoom in', graphZoomActual: 'Actual size (100%, focus the entry)', graphZoomFit: 'Fit to canvas (whole graph, never above 100%)',
+        graphFullscreen: 'Expand fullscreen (Esc closes)', graphFullscreenClose: 'Exit fullscreen (Esc)', graphHint: 'Drag to pan · Ctrl + wheel to zoom · click a node to open it · click a lane or option capsule to jump to its line · ▶ on a node plays from that scene',
         prevLine: 'Previous line', nextLine: 'Next line', playFrom: 'Play from this scene', playFromLineLabel: 'Play from this line', playFromLine: (line) => `Play from line ${line}`, audioTab: 'Audio', slot: 'Slot',
         dragPreview: 'Drag to resize the preview · double-click to reset',
         branchLabels: 'Labels in this file', branchScenes: 'Other scenes', noLabels: 'No label: lines yet',
@@ -617,8 +617,9 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
       cross: icon('M4.5 4.5l7 7M11.5 4.5l-7 7', small),
       warn: icon('M8 2.5 14.5 13.5h-13zM8 7v3.5M8 12.2v.3', small),
       minus: icon('M3 8h10'),
-      fit: icon('M2.5 6V3.5a1 1 0 0 1 1-1H6M10 2.5h2.5a1 1 0 0 1 1 1V6M13.5 10v2.5a1 1 0 0 1-1 1H10M6 13.5H3.5a1 1 0 0 1-1-1V10'),
-      expand: icon('M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10'),
+      // 适应画布 = 画框里套一个小框（缩到完整显示）；全屏展开 = 向外的双箭头。两个图标一眼能分
+      fit: icon('M3 4.5A1.5 1.5 0 0 1 4.5 3h7A1.5 1.5 0 0 1 13 4.5v7a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 3 11.5zM5.5 5.5h5v5h-5z'),
+      expand: icon('M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9'),
     };
 
     const Tag = (text, color) => React.createElement('span', { style: { fontSize: 11, lineHeight: '16px', color, border: `1px solid ${color}`, borderRadius: 999, padding: '0 6px', flex: 'none', fontWeight: 600, whiteSpace: 'nowrap' } }, text);
@@ -1601,7 +1602,7 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
     const graphPalette = (dark) => GRAPH_COLORS[dark ? 'dark' : 'light'];
     const graphDots = (P) => ({ background: `radial-gradient(${P.dot} 0.8px, transparent 0.9px) 0 0 / 12px 12px ${P.canvas}` });
     const GRAPH_HEIGHT = 280;
-    const DRAG_THRESHOLD = 4;
+    const DRAG_THRESHOLD = 5;
     const ZOOM_MIN = 0.2;
     const ZOOM_MAX = 3;
     const clampZoom = (scale) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, scale));
@@ -1661,11 +1662,14 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
 
     /**
      * 节点 / 连线的可见度。trace = 整条剧情线（hover 节点的祖先 + 自身 + 后代）：线上的节点全亮、两端都在线上的连线实色加粗（hot），
-     * 其余降到 0.18。issuesOnly（「仅异常」）：缺失 / 孤立的节点与断链保持可见，其余降到 0.18。没有 hover 时连线默认微透（0.7）。
+     * 其余降到 0.18。issuesOnly（「仅异常」）：缺失 / 孤立 / 有 Lint 问题的节点（issues = { 文件: { errors, warnings } }）与断链保持可见，
+     * 其余降到 0.18。没有 hover 时连线默认微透（0.7）。
      */
-    function graphVisibility(nodes, lanes, { trace = null, issuesOnly = false } = {}) {
+    function graphVisibility(nodes, lanes, { trace = null, issuesOnly = false, issues = null } = {}) {
       const inLine = (id) => !trace || trace.nodes.has(id);
-      const nodeOpacity = (n) => ((trace && !inLine(n.id)) || (issuesOnly && n.exists && !n.isOrphan) ? 0.18 : 1);
+      const issueCount = (id) => { const i = issues?.[id]; return i ? i.errors + i.warnings : 0; };
+      const abnormal = (n) => !n.exists || n.isOrphan || issueCount(n.id) > 0;
+      const nodeOpacity = (n) => ((trace && !inLine(n.id)) || (issuesOnly && !abnormal(n)) ? 0.18 : 1);
       const hot = (lane) => !!trace && inLine(lane.from) && inLine(lane.to);
       const laneOpacity = (lane) => ((trace && !hot(lane)) || (issuesOnly && !lane.broken) ? 0.18 : hot(lane) ? 1 : 0.7);
       return {
@@ -1692,17 +1696,21 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
      * 画布：固定高度（嵌入 280px，全屏 88vh）的点阵工程画布，拖拽平移、Ctrl + 滚轮缩放；首次「适应画布」对齐且不超过 1:1。
      * 节点固定 172×52：白卡片 + 柔和阴影 + 左侧 3.5px 路线色条，12.5px 加粗标题（超长省略）+ 10.5px 等宽文件名（没有中文标题就单行），
      * 右上角微标 ▶ 入口 / ⑂ 分支 / ★ 终幕 / ⚠ 孤立（孤立琥珀虚线框、缺失灰虚线框）。连线 1.75px 继承路线色，默认微透；
-     * choose 文案在曲线中段以白底胶囊显示；断链红色虚线。Hover 节点：整条剧情线高亮，其余降到 0.18；点节点进入脚本。
-     * 工具栏：搜索定位（Enter 下一个）、全部 / 仅异常、- / 100% / + / 适应画布、⤢ 全屏展开（Esc 关闭）。
+     * choose 文案在曲线中段以白底胶囊显示；断链红色虚线。Hover 节点：整条剧情线高亮，其余降到 0.18，右上角浮出 ▶ 从此幕试玩。
+     * 点节点进入脚本；点连线或胶囊跳到源文件的 choose: / changeScene: 行（复用引用跳转的 jumpToRef 链路）。
+     * 节点副标题带行数，有 Lint 问题时行末给红 / 琥珀状态点（title 列计数），「仅异常」把它们一起留下。
+     * 工具栏：搜索定位（Enter 下一个）、全部 / 仅异常、- / 100% / + / 适应画布、⤢ 全屏展开（Esc 关闭）、? 操作提示。
+     * issues = { 文件: { errors, warnings } }，lines = { 文件: 行数 }，都来自快照。
      */
-    function StoryGraph({ graph, t, onOpen }) {
+    function StoryGraph({ graph, t, onOpen, onJump, onPlay, issues, lines }) {
       const [full, setFull] = useState(false);
       if (!graph || graph.nodes.length === 0) return null;
       const open = (file) => { setFull(false); onOpen(file); };
+      const jump = (site) => { setFull(false); onJump?.(site); };
+      const canvas = (extra) => React.createElement(StoryGraphCanvas, { graph, t, issues, lines, onOpen: open, onJump: jump, onPlay, ...extra });
       return React.createElement(React.Fragment, null,
-        React.createElement(StoryGraphCanvas, { graph, t, onOpen: open, onFullscreen: () => setFull(true) }),
-        full && React.createElement(GraphOverlay, { t, onClose: () => setFull(false) },
-          React.createElement(StoryGraphCanvas, { graph, t, onOpen: open, onClose: () => setFull(false), height: '100%' })));
+        canvas({ onFullscreen: () => setFull(true) }),
+        full && React.createElement(GraphOverlay, { t, onClose: () => setFull(false) }, canvas({ onClose: () => setFull(false), height: '100%' })));
     }
 
     /** 全屏画布弹层：覆盖视口的遮罩 + 92vw × 88vh 的画布，Esc 或点遮罩关闭。 */
@@ -1729,7 +1737,7 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
     /** 量尺寸 / 适应画布要在绘制前完成（否则第一帧是 1:1 的左上角再跳到居中）：服务端渲染没有布局，退回 useEffect。 */
     const useIsomorphicLayoutEffect = typeof document === 'undefined' ? useEffect : React.useLayoutEffect;
 
-    function StoryGraphCanvas({ graph, t, onOpen, onFullscreen, onClose, height = GRAPH_HEIGHT }) {
+    function StoryGraphCanvas({ graph, t, onOpen, onJump, onPlay, issues, lines, onFullscreen, onClose, height = GRAPH_HEIGHT }) {
       const { nodes, width: W, height: H, nodeWidth: NW, nodeHeight: NH } = graph;
       const lanes = graph.lanes ?? [];
       const pad = graph.pad ?? 16;
@@ -1737,6 +1745,7 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
       const [view, setView] = useState({ scale: 1, x: pad, y: pad });
       const [size, setSize] = useState({ w: 0, h: 0 });
       const [hover, setHover] = useState(null);
+      const [hoverLane, setHoverLane] = useState(null);
       const [query, setQuery] = useState('');
       const [matchIndex, setMatchIndex] = useState(0);
       const [issuesOnly, setIssuesOnly] = useState(false);
@@ -1748,7 +1757,9 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
       const viewRef = useRef(view);
       viewRef.current = view;
       const dragRef = useRef(null);
-      const suppressRef = useRef(false);
+      // moved：这次手势（从 pointerdown 到 pointerup）是否拖动过。拖动结束后的那个 pointerup / click 不激活节点；
+      // 下一次 pointerdown 先清零，所以不存在「拖过一次之后节点永远点不开」的卡死态
+      const movedRef = useRef(false);
       // interacted：用户拖过 / 缩过 / 定位过就不再自动适应；layoutKey 变了（图真的变了）才重新接管
       const interactedRef = useRef(false);
       const layoutRef = useRef(null);
@@ -1787,8 +1798,12 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
         return () => el.removeEventListener('wheel', onWheel);
       }, []);
       const onPointerDown = (e) => {
+        // 任何按键的按下都先复位手势状态：上一轮拖拽若没收到 pointerup（在窗口外松手），也不会把节点永久锁成「拖过」
+        movedRef.current = false;
+        setDragging(false);
         if (e.button !== 0) return;
-        // 按下时不捕获指针：捕获会把随后的 click 重定向到视口，节点就点不开了；越过阈值真正开始拖动时再捕获
+        // 按下时不捕获指针、不 preventDefault：捕获会把手势里的 click / pointerup 重定向到视口，节点就点不开了；
+        // 越过 5px 阈值真正开始拖动时再捕获（之后在预览 iframe 上方松手也能收到 pointerup）
         dragRef.current = { x: e.clientX, y: e.clientY, ox: viewRef.current.x, oy: viewRef.current.y, moved: false, id: e.pointerId, el: e.currentTarget };
       };
       const onPointerMove = (e) => {
@@ -1796,10 +1811,9 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
         if (!d) return;
         const dx = e.clientX - d.x;
         const dy = e.clientY - d.y;
-        // 4px 阈值：没超过就还是点击，不进入拖拽态
+        // 5px 阈值：没超过就还是点击，不进入拖拽态
         if (!d.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
-        if (!d.moved) { d.moved = true; setDragging(true); interactedRef.current = true; d.el.setPointerCapture?.(d.id); }
-        suppressRef.current = true;
+        if (!d.moved) { d.moved = true; movedRef.current = true; setDragging(true); interactedRef.current = true; d.el.setPointerCapture?.(d.id); }
         setView((v) => ({ ...v, x: d.ox + dx, y: d.oy + dy }));
       };
       const onPointerUp = (e) => {
@@ -1807,17 +1821,15 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
         if (!d) return;
         dragRef.current = null;
         setDragging(false);
-        if (!d.moved) return;
-        e.currentTarget.releasePointerCapture?.(e.pointerId);
-        // click 在 pointerup 之后同步派发：晚一拍再解除，拖过的那一下不会打开脚本
-        setTimeout(() => { suppressRef.current = false; }, 0);
+        if (d.moved) e.currentTarget.releasePointerCapture?.(e.pointerId);
+        // movedRef 不在这里清：拖拽结束时的 pointerup 不该激活节点；下一次 pointerdown 会清零
       };
       const trace = useMemo(() => {
         if (!hover) return null;
         const line = traceLine(graph, hover);
         return { nodes: new Set([...line.ancestors, hover, ...line.descendants]) };
       }, [graph, hover]);
-      const vis = graphVisibility(nodes, lanes, { trace, issuesOnly });
+      const vis = graphVisibility(nodes, lanes, { trace, issuesOnly, issues });
       const findMatches = (value) => { const q = value.trim().toLowerCase(); return q ? nodes.filter((n) => n.file.toLowerCase().includes(q) || String(n.title).toLowerCase().includes(q)) : []; };
       const matches = findMatches(query);
       const matched = new Set(matches.map((n) => n.id));
@@ -1870,24 +1882,39 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
           React.createElement('feDropShadow', { dx: 0, dy: 1, stdDeviation: 1, floodColor: P.shadow, floodOpacity: 0.12 })),
         colours.map((color, i) => React.createElement('marker', { key: color, id: `webgal-arrow-${i}-${uid}`, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' },
           React.createElement('path', { d: 'M0 0L10 5L0 10z', fill: color }))));
+      // 连线可点：跳到源文件里对应的 choose: / changeScene: 行（lane.scene / lane.sourceLine 由 Host 下发）。路径本体很细难点中，
+      // 下面垫一条 12px 透明的命中线（pointer-events: stroke）；hover / 整线溯源时加粗实色，光标 pointer
+      const laneJump = (lane) => ({ scene: lane.scene ?? lane.from, line: lane.sourceLine ?? null });
+      const laneTitle = (lane) => `${lane.labels.join(' / ') || '→'}  (${lane.from} → ${lane.to}) · ${lane.sourceLine ? t.jumpTo(`${lane.from}:${lane.sourceLine}`) : t.openScene(lane.from)}`;
+      const activate = (fn) => (e) => { if (e.button === 0 && !movedRef.current) fn(); };
       const lanePaths = lanes.map((lane, i) => {
         const color = colourOf(lane);
-        const hot = vis.hot.has(i);
-        return React.createElement('g', { key: `lane-${i}`, 'data-from': lane.from, 'data-to': lane.to, style: { opacity: vis.lanes.get(i), transition: 'opacity .12s' } },
-          React.createElement('path', { d: edgePath(lane.points), fill: 'none', stroke: color, strokeWidth: hot ? 2.25 : 1.75, strokeOpacity: hot ? 1 : 0.75, strokeDasharray: lane.broken ? '4 3' : undefined, markerEnd: `url(#webgal-arrow-${colours.indexOf(color)}-${uid})`, style: { pointerEvents: 'none' } }),
-          React.createElement('title', null, `${lane.labels.join(' / ') || '→'}  (${lane.from} → ${lane.to})`));
+        const hot = vis.hot.has(i) || hoverLane === i;
+        return React.createElement('g', { key: `lane-${i}`, 'data-from': lane.from, 'data-to': lane.to, role: 'link', tabIndex: 0, 'aria-label': laneTitle(lane),
+          onPointerUp: activate(() => onJump(laneJump(lane))), onKeyDown: (e) => { if (e.key === 'Enter') onJump(laneJump(lane)); },
+          onMouseEnter: () => setHoverLane(i), onMouseLeave: () => setHoverLane(null),
+          style: { opacity: vis.lanes.get(i), transition: 'opacity .12s', cursor: 'pointer' } },
+          React.createElement('path', { d: edgePath(lane.points), fill: 'none', stroke: color, strokeWidth: hot ? 2.5 : 1.75, strokeOpacity: hot ? 1 : 0.75, strokeDasharray: lane.broken ? '4 3' : undefined, markerEnd: `url(#webgal-arrow-${colours.indexOf(color)}-${uid})`, style: { pointerEvents: 'none' } }),
+          React.createElement('path', { d: edgePath(lane.points), fill: 'none', stroke: 'transparent', strokeWidth: 12, style: { pointerEvents: 'stroke' } }),
+          React.createElement('title', null, laneTitle(lane)));
       });
       // 标签胶囊：常驻的画在连线上、节点下——曲线上的按列间距截断（整段落在空隙里，不会被卡片盖住），
-      // 绕行 / 回边的横段本来就在卡片外，给足宽度；hover 高亮时在线上再叠一枚完整文案（最上层）
-      const capsule = (key, at, text, ink, opacity) => React.createElement('g', { key, style: { opacity, pointerEvents: 'none' } },
-        React.createElement('rect', { x: at.x - text.width / 2 - 6, y: at.y - 8, width: text.width + 12, height: 16, rx: 8, ry: 8, fill: P.card, stroke: P.border }),
-        React.createElement('text', { x: at.x, y: at.y + 3.5, fontSize: 9.5, fontWeight: 500, fill: ink, textAnchor: 'middle' }, text.text));
-      const labelled = lanes.flatMap((lane, i) => (lane.labels.length === 0 ? [] : [{ at: labelPoint(lane.points), label: lane.labels[0], ink: colourOf(lane), hot: vis.hot.has(i), opacity: vis.lanes.get(i), roomy: lane.points.length === 4 }]));
-      const capsules = labelled.map((c, i) => capsule(`label-${i}`, c.at, fitText(c.label, c.roomy ? 200 : (graph.gapX ?? 96) - 12, 9.5), c.ink, c.opacity < 0.5 ? c.opacity : 0.9));
-      const hotLabels = labelled.filter((c) => c.hot).map((c, i) => capsule(`hot-label-${i}`, c.at, fitText(c.label, 260, 9.5), c.ink, 1));
+      // 绕行 / 回边的横段本来就在卡片外，给足宽度；hover 高亮时在线上再叠一枚完整文案（最上层）。胶囊本身也可点，跳到那一行
+      const capsule = (key, at, text, ink, opacity, lane, index) => React.createElement('g', { key, role: 'link', tabIndex: 0, 'aria-label': laneTitle(lane),
+        onPointerUp: (e) => { e.stopPropagation(); activate(() => onJump(laneJump(lane)))(e); }, onKeyDown: (e) => { if (e.key === 'Enter') { e.stopPropagation(); onJump(laneJump(lane)); } },
+        onMouseEnter: () => setHoverLane(index), onMouseLeave: () => setHoverLane(null),
+        style: { opacity, cursor: 'pointer' } },
+        React.createElement('rect', { x: at.x - text.width / 2 - 6, y: at.y - 8, width: text.width + 12, height: 16, rx: 8, ry: 8, fill: P.card, stroke: hoverLane === index ? ink : P.border, strokeWidth: hoverLane === index ? 1.25 : 1 }),
+        React.createElement('text', { x: at.x, y: at.y + 3.5, fontSize: 9.5, fontWeight: hoverLane === index ? 600 : 500, fill: ink, textAnchor: 'middle', style: { pointerEvents: 'none' } }, text.text));
+      const labelled = lanes.flatMap((lane, index) => (lane.labels.length === 0 ? [] : [{ lane, index, at: labelPoint(lane.points), label: lane.labels[0], ink: colourOf(lane), hot: vis.hot.has(index), opacity: vis.lanes.get(index), roomy: lane.points.length === 4 }]));
+      const capsules = labelled.map((c, i) => capsule(`label-${i}`, c.at, fitText(c.label, c.roomy ? 200 : (graph.gapX ?? 96) - 12, 9.5), c.ink, c.opacity < 0.5 ? c.opacity : 0.9, c.lane, c.index));
+      const hotLabels = labelled.filter((c) => c.hot).map((c, i) => capsule(`hot-label-${i}`, c.at, fitText(c.label, 260, 9.5), c.ink, 1, c.lane, c.index));
       const BADGE_W = 40;
+      // 节点：pointerup 激活（不依赖 click——宿主 / 拖拽捕获都可能改写 click 的目标），只要这次手势没有拖过（movedRef）就打开脚本；
+      // hover 浮出 ▶ 从此幕试玩（替换右上角徽标的位置，stopPropagation）；副标题带行数，有 Lint 问题时在行末给红 / 琥珀状态点
       const cards = nodes.map((n) => {
         const colour = n.color ?? P.trunk;
+        const hovered = hover === n.id;
         const badges = [
           ...(n.isOrphan ? [['⚠', t.graphOrphanShort, P.warn]] : []),
           ...(n.isBranch ? [['⑂', t.graphBranchShort, colour]] : []),
@@ -1895,23 +1922,42 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
           ...(n.isEnding ? [['★', t.graphEnding, P.pillText]] : []),
         ].slice(0, 2);
         const badgeWidth = badges.length * BADGE_W + (badges.length - 1) * 4;
-        // 有中文标题才两行（标题 + 等宽文件名）；入口 / 终幕这类只有文件名的节点单行显示文件名，免得重复
+        const issue = issues?.[n.id];
+        const issueCount = issue ? issue.errors + issue.warnings : 0;
+        const lineCount = lines?.[n.id];
+        const count = lineCount === undefined ? '' : t.lines(lineCount);
+        // 有中文标题才两行（标题 + 等宽文件名）；入口 / 终幕这类只有文件名的节点单行显示文件名，免得重复。行数轻量跟在文件名旁。
+        // 单行时标题行（基线 y+31）与右上角徽标（y+5~18）不在同一高度，不必给徽标让位
         const titled = n.title !== n.file.replace(/\.txt$/i, '');
-        const title = fitText(titled ? n.title : n.file, NW - 14 - 10 - badgeWidth - 6, 12.5);
-        const sub = titled ? fitText(n.file, NW - 24, 10.5) : null;
-        const active = matched.has(n.id) || hover === n.id;
-        const stroke = matched.has(n.id) ? P.accent : hover === n.id ? colour : !n.exists ? P.sub : n.isOrphan ? P.warn : P.border;
+        const titleBudget = NW - 14 - 10 - 6 - (titled ? badgeWidth : 0);
+        const title = fitText(titled ? n.title : n.file, titleBudget, 12.5);
+        const sub = titled ? fitText(count ? `${n.file} · ${count}` : n.file, NW - 24 - (issueCount ? 12 : 0), 10.5) : null;
+        const countText = !titled && count ? fitText(` · ${count}`, titleBudget - title.width, 10.5) : null;
+        const active = matched.has(n.id) || hovered;
+        const stroke = matched.has(n.id) ? P.accent : hovered ? colour : !n.exists ? P.sub : n.isOrphan ? P.warn : P.border;
+        const px = n.x + NW - 16;
+        const py = n.y + 12;
+        const play = hovered && onPlay && n.exists && React.createElement('g', { key: 'play', role: 'button', tabIndex: -1, 'aria-label': `${t.playFrom} · ${t.playFromLine(1)}`,
+          onPointerUp: (e) => { e.stopPropagation(); activate(() => onPlay(n.file))(e); }, style: { cursor: 'pointer' } },
+          React.createElement('title', null, `${t.playFrom} · ${t.playFromLine(1)}`),
+          React.createElement('circle', { cx: px, cy: py, r: 8, fill: colour, stroke: P.card, strokeWidth: 1.5 }),
+          React.createElement('path', { d: `M${px - 2.5},${py - 3.5} L${px + 4},${py} L${px - 2.5},${py + 3.5} Z`, fill: '#fff' }));
         return React.createElement('g', { key: n.id, role: 'button', tabIndex: 0, 'aria-label': t.openScene(n.file), 'data-node': n.file, 'data-role': n.role ?? '',
-          onClick: () => { if (!suppressRef.current) onOpen(n.file); },
-          onKeyDown: (ev) => { if (ev.key === 'Enter') onOpen(n.file); },
+          onPointerUp: activate(() => onOpen(n.file)),
+          onKeyDown: (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); onOpen(n.file); } },
           onMouseEnter: () => setHover(n.id), onMouseLeave: () => setHover(null),
           style: { cursor: 'pointer', opacity: vis.nodes.get(n.id), transition: 'opacity .12s' } },
-          React.createElement('title', null, `${n.title} · ${n.file}${n.isOrphan ? ` · ${t.graphOrphan}` : ''}${!n.exists ? ` · ${t.graphMissing}` : ''}`),
+          React.createElement('title', null, `${n.title} · ${n.file}${lineCount !== undefined ? ` · ${count}` : ''}${issueCount ? ` · ${issue.errors} ${t.errors}, ${issue.warnings} ${t.warnings}` : ''}${n.isOrphan ? ` · ${t.graphOrphan}` : ''}${!n.exists ? ` · ${t.graphMissing}` : ''}`),
           React.createElement('rect', { x: n.x, y: n.y, width: NW, height: NH, rx: 10, ry: 10, fill: P.card, stroke, strokeWidth: active ? 1.5 : 1, strokeDasharray: !n.exists || n.isOrphan ? '4 3' : undefined, filter: `url(#webgal-node-shadow-${uid})` }),
+          hovered && React.createElement('rect', { x: n.x - 2, y: n.y - 2, width: NW + 4, height: NH + 4, rx: 12, ry: 12, fill: 'none', stroke: colour, strokeOpacity: 0.22, strokeWidth: 3, style: { pointerEvents: 'none' } }),
           React.createElement('rect', { x: n.x + 1, y: n.y + 10, width: 3.5, height: NH - 20, rx: 1.75, ry: 1.75, fill: colour }),
           React.createElement('text', { x: n.x + 14, y: n.y + (titled ? 21 : 31), fontSize: 12.5, fontWeight: 700, fill: n.exists ? P.title : P.sub, style: { pointerEvents: 'none' } }, title.text),
           sub && React.createElement('text', { x: n.x + 14, y: n.y + 38, fontSize: 10.5, fill: P.sub, fontFamily: MONO, style: { pointerEvents: 'none' } }, sub.text),
-          badges.map(([glyph, label, ink], i) => {
+          countText && React.createElement('text', { x: n.x + 14 + title.width, y: n.y + 31, fontSize: 10.5, fill: P.sub, fontFamily: MONO, style: { pointerEvents: 'none' } }, countText.text),
+          issueCount > 0 && React.createElement('g', null,
+            React.createElement('title', null, `${issue.errors} ${t.errors}, ${issue.warnings} ${t.warnings}`),
+            React.createElement('circle', { cx: n.x + NW - 12, cy: n.y + (titled ? 34 : 42), r: 3.5, fill: issue.errors > 0 ? P.danger : P.warn, stroke: P.card, strokeWidth: 1 })),
+          hovered ? play : badges.map(([glyph, label, ink], i) => {
             const bx = n.x + NW - 8 - badgeWidth + i * (BADGE_W + 4);
             return React.createElement('g', { key: label, style: { pointerEvents: 'none' } },
               React.createElement('rect', { x: bx, y: n.y + 5, width: BADGE_W, height: 13, rx: 6.5, ry: 6.5, fill: P.pill }),
@@ -2252,7 +2298,7 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
         const chapterCard = React.createElement(Card, { title: `${t.chapters} · ${chapters.length}`, actions: React.createElement('div', { style: style.row },
             graph && graph.nodes.length > 0 && React.createElement(IconButton, { label: graphShown ? t.collapse : t.graphToggle, onClick: () => setGraphOpen(!graphShown) }, graphShown ? ICONS.up : ICONS.stage),
             React.createElement(IconButton, { label: t.newChapter, onClick: () => switchTab('outline', { addChapter: true }) }, ICONS.plus)) },
-          graphShown && React.createElement(StoryGraph, { graph, t, onOpen: (file) => openScript(file) }),
+          graphShown && React.createElement(StoryGraph, { graph, t, issues, lines: s.sceneLines ?? {}, onOpen: (file) => openScript(file), onJump: jumpToRef, onPlay: (scene) => playFrom(scene, 1) }),
           chapterRows);
         const otherCard = React.createElement(OtherScenesCard, { t, scenes: otherScenes, lines: s.sceneLines, issues, busy, onOpen: (scene) => openScript(scene), onPlay: playFrom, onCreate: createScene });
         const figureFiles = new Set(assetFiles('figure'));

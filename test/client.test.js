@@ -220,7 +220,7 @@ test('asset reference sites jump to the scene line, unused assets get a cleanup 
     title: 'T', story, scenes: ['chapter1.txt', 'chapter2.txt', 'start.txt'], assets: { background: ['night_sky.jpg'], figure: ['soyo.png', 'anon.png'], bgm: [], vocal: [] },
     assetSources: { 'figure/anon.png': 'placeholder' }, assetMtimes: {},
     assetRefs: { 'background/night_sky.jpg': [{ scene: 'chapter1.txt', line: 4 }], 'figure/soyo.png': [{ scene: 'chapter2.txt', line: 2 }, { scene: 'start.txt', line: 1 }] },
-    storyGraph, diagnostics: [], summary: { errors: 0, warnings: 0 }, preview: null, updatedAt: null,
+    storyGraph, diagnostics: [{ file: 'chapter1.txt', line: 2, severity: 'warning', code: 'ORPHAN_SCENE', message: 'x' }], sceneLines: { 'chapter1.txt': 22, 'start.txt': 5 }, summary: { errors: 0, warnings: 1 }, preview: null, updatedAt: null,
   };
   const html = renderLoaded(status, { 0: { status, path: '.webgal-status.json' } });
   // 1 处引用：主色链接，title 指向 scene : L行；多处引用：按钮 + aria-expanded；0 处：淡灰 未使用
@@ -237,29 +237,40 @@ test('asset reference sites jump to the scene line, unused assets get a cleanup 
   assert.match(html, /<div data-graph="canvas" style="display:flex;flex-direction:column;height:280px;[^"]*border-radius:12px;border:1px solid #E2E8F0;background:#F8FAFC;overflow:hidden">/, 'the canvas is a fixed-height rounded container on the dot grid background');
   assert.match(html, /<input type="search" placeholder="搜索节点…" aria-label="搜索节点…"/, 'the toolbar starts with the node search box');
   assert.match(html, /<button type="button" aria-pressed="true" title="全部"[^>]*>全部<\/button><button type="button" aria-pressed="false" title="仅异常"[^>]*>仅异常<\/button>/, 'all / issues-only is a segmented toggle');
-  for (const label of ['缩小', '放大', '适应画布', '全屏展开']) assert.match(html, new RegExp(`title="${label}" aria-label="${label}"`), `toolbar offers ${label}`);
+  for (const label of ['缩小', '放大', '适应画布（完整显示，不超过 100%）', '全屏展开（Esc 关闭）']) assert.match(html, new RegExp(`title="${label}" aria-label="${label}"`), `toolbar offers ${label}`);
+  // 适应画布 = 画框套小框；全屏 = 向外双箭头——两个图标不同
+  const glyph = (label) => { const k = html.indexOf(`title="${label}"`); return /<path d="([^"]+)"/.exec(html.slice(k, html.indexOf('</button>', k)))[1]; };
+  assert.match(glyph('适应画布（完整显示，不超过 100%）'), /^M3 4\.5A1\.5 1\.5 0 0 1 4\.5 3h7.*zM5\.5 5\.5h5v5h-5z$/, 'fit-to-canvas draws a frame with an inner box');
+  assert.match(glyph('全屏展开（Esc 关闭）'), /^M9\.5 2\.5h4v4M13\.5 2\.5 9 7/, 'fullscreen draws outward arrows');
   assert.match(html, /title="实际大小（100%，聚焦入口）"[^>]*>100%<\/button>/, 'the zoom readout doubles as the actual-size button');
   assert.match(html, /<div data-graph="viewport" role="group" aria-label="剧情分支图" style="position:relative;[^"]*cursor:grab;touch-action:none;overflow:hidden">/, 'the viewport pans (grab cursor) and owns its touch gestures');
   assert.match(html, /<svg width="100%" height="100%" style="position:absolute;inset:0;display:block;user-select:none"><g transform="translate\(16 16\) scale\(1\)">/, 'the SVG fills the viewport and only the inner <g> carries the pan / zoom transform (first frame rests at PAD, 1:1)');
-  assert.match(html, /title="拖拽平移 · Ctrl \+ 滚轮缩放 · 点节点打开脚本" aria-label="[^"]*"[^>]*><svg[^>]*><path d="M6 6a2 2 0 1 1 3 1\.7/, 'the pan / zoom hint lives in the ? tooltip, not on the canvas');
+  assert.match(html, /title="拖拽平移 · Ctrl \+ 滚轮缩放 · 点节点打开脚本 · 点连线 \/ 选项胶囊跳到那一行 · 节点上 ▶ 从此幕试玩" aria-label="[^"]*"[^>]*><svg[^>]*><path d="M6 6a2 2 0 1 1 3 1\.7/, 'the pan / zoom hint lives in the ? tooltip, not on the canvas');
   assert.doesNotMatch(html, /<span style="position:absolute;left:8;bottom:6px/, 'no hint text pressed into the canvas corner');
-  // 连线：每种颜色一个箭头 marker；主干板岩蓝 1.75px 微透；回边 chapter2 → chapter1 是绕到图下方的 loop，胶囊显示大纲文案；断链红色虚线
+  // 连线：每种颜色一个箭头 marker；可点（role=link、cursor:pointer、透明 12px 命中线），tooltip 写明跳到哪一行；主干板岩蓝 1.75px 微透；
+  // 回边 chapter2 → chapter1 是大纲分支（没有行号）绕到图下方的 loop，胶囊显示大纲文案；断链红色虚线
   assert.match(html, /<marker id="webgal-arrow-0-wg1"[^>]*><path d="M0 0L10 5L0 10z" fill="#475569"><\/path><\/marker>/, 'one arrowhead marker per lane colour');
   assert.match(html, /<filter id="webgal-node-shadow-wg1"[^>]*><feDropShadow[^>]*flood-color="#0F172A" flood-opacity="0\.12">/, 'node cards carry a soft drop shadow');
   const lane = (from, to) => { const k = html.indexOf(`data-from="${from}" data-to="${to}"`); return html.slice(k, html.indexOf('</g>', k)); };
   const trunk = lane('start.txt', 'chapter1.txt');
+  assert.match(trunk, /role="link" tabindex="0" aria-label="→  \(start\.txt → chapter1\.txt\) · 跳到 start\.txt:1" style="[^"]*cursor:pointer">/, 'a script lane is a focusable link naming the scene:line it jumps to (sourceLine from the Host)');
   assert.match(trunk, /stroke="#475569" stroke-width="1\.75" stroke-opacity="0\.75" marker-end="url\(#webgal-arrow-0-wg1\)"/, 'the trunk lane is slate, 1.75px, slightly translucent');
+  assert.match(trunk, /stroke="transparent" stroke-width="12" style="pointer-events:stroke"/, 'a 12px transparent hit path makes the thin lane clickable');
   const loop = lane('chapter2.txt', 'chapter1.txt');
-  assert.match(loop, /<title>去天台  \(chapter2\.txt → chapter1\.txt\)<\/title>/, 'the lane tooltip lists every label on it');
+  assert.match(loop, /aria-label="去天台  \(chapter2\.txt → chapter1\.txt\) · 打开脚本 chapter2\.txt"/, 'the lane tooltip lists every label on it; an outline-only lane just opens the source scene');
   assert.match(loop, /d="M[^"]*C[^"]*L[^"]*C[^"]*"/, 'a backward edge is routed in three segments around the cards');
-  assert.match(html, /<rect x="[^"]*" y="[^"]*" width="[\d.]+" height="16" rx="8" ry="8" fill="#FFFFFF" stroke="#E2E8F0"><\/rect><text[^>]*font-size="9\.5" font-weight="500" fill="#475569" text-anchor="middle">去天台<\/text>/, 'choose copy sits in a white capsule on the lane');
+  assert.match(html, /role="link" tabindex="0" aria-label="去天台  \(chapter2\.txt → chapter1\.txt\) · 打开脚本 chapter2\.txt" style="[^"]*cursor:pointer"><rect[^>]*height="16" rx="8" ry="8" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"><\/rect><text[^>]*font-size="9\.5" font-weight="500" fill="#475569" text-anchor="middle" style="pointer-events:none">去天台<\/text>/, 'choose copy sits in a white capsule that is itself a link to the line');
   const broken = lane('chapter1.txt', 'nowhere.txt');
   assert.match(broken, /stroke="#DC2626" stroke-width="1\.75"[^>]*stroke-dasharray="4 3" marker-end="url\(#webgal-arrow-1-wg1\)"/, 'broken edges are red dashed (palette hex, no var() in SVG attributes) with their own arrowhead');
   // 节点卡：固定 172×52、左 3.5px 路线色条、12.5px 加粗标题 + 10.5px 等宽文件名、右上角微标；孤立琥珀虚线、缺失灰虚线
   const node = (file) => { const k = html.indexOf(`data-node="${file}"`); const next = html.indexOf('data-node="', k + 1); return html.slice(k, next < 0 ? html.indexOf('</svg>', k) : next); };
   assert.match(node('start.txt'), /data-role="start"[\s\S]*<rect x="16" y="[\d.]+" width="172" height="52" rx="10" ry="10" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1" filter="url\(#webgal-node-shadow-wg1\)"><\/rect><rect x="17" y="[\d.]+" width="3\.5" height="32" rx="1\.75" ry="1\.75" fill="#475569"><\/rect><text x="30" y="[\d.]+" font-size="12\.5" font-weight="700" fill="#1E293B"[^>]*>start\.txt<\/text>/, 'the entry has no outline title, so it shows the file name on one line over a slate bar');
+  assert.match(node('start.txt'), /fill="#1E293B"[^>]*>start\.txt<\/text><text x="[\d.]+" y="[\d.]+" font-size="10\.5" fill="#94A3B8"[^>]*> · 5 行<\/text>/, 'the line count follows the file name lightly');
   assert.match(node('start.txt'), /font-size="9" font-weight="600" fill="#475569" text-anchor="middle">▶ 入口<\/text>/, '▶ 入口 badge');
-  assert.match(node('chapter1.txt'), /data-role="ending"[\s\S]*font-weight="700" fill="#1E293B"[^>]*>放学后<\/text><text[^>]*font-size="10\.5" fill="#94A3B8" font-family="[^"]*"[^>]*>chapter1\.txt<\/text>[\s\S]*font-size="9" font-weight="600" fill="#475569" text-anchor="middle">★ 终幕/, 'an outline chapter shows the Chinese title over the mono file name and the ★ 终幕 badge');
+  assert.match(node('chapter1.txt'), /data-role="ending"[\s\S]*font-weight="700" fill="#1E293B"[^>]*>放学后<\/text><text[^>]*font-size="10\.5" fill="#94A3B8" font-family="[^"]*"[^>]*>chapter1\.txt · 22 行<\/text>[\s\S]*font-size="9" font-weight="600" fill="#475569" text-anchor="middle">★ 终幕/, 'an outline chapter shows the Chinese title over the mono file name + line count and the ★ 终幕 badge');
+  assert.match(node('chapter1.txt'), /<title>0 个错误, 1 个警告<\/title><circle[^>]*r="3\.5" fill="#D97706"/, 'a scene with a lint warning gets an amber status dot whose title lists the counts');
+  assert.match(node('chapter1.txt'), /<title>放学后 · chapter1\.txt · 22 行 · 0 个错误, 1 个警告<\/title>/, 'the node tooltip carries lines and lint counts too');
+  assert.doesNotMatch(node('chapter2.txt'), /<circle[^>]*r="3\.5"/, 'a clean scene shows no status dot');
   assert.match(node('chapter2.txt'), /data-role="orphan"[\s\S]*stroke="#D97706" stroke-width="1" stroke-dasharray="4 3"[\s\S]*>⚠ 孤立<\/text>/, 'an orphan node is amber dashed with the ⚠ badge');
   assert.match(node('nowhere.txt'), /stroke="#94A3B8" stroke-width="1" stroke-dasharray="4 3"[\s\S]*font-weight="700" fill="#94A3B8"[^>]*>nowhere\.txt/, 'a missing node is grey dashed with de-emphasised text');
   assert.match(html, /aria-label="打开脚本 chapter1\.txt"[^>]*style="cursor:pointer/, 'nodes are keyboard-focusable buttons that open the script');
@@ -271,14 +282,22 @@ test('asset reference sites jump to the scene line, unused assets get a cleanup 
   const emptyStatus = { ...status, storyGraph: { nodes: [], edges: [], lanes: [], layers: [], start: null, width: 0, height: 0, nodeWidth: 172, nodeHeight: 52, gapX: 96, gapY: 20 } };
   const none = renderLoaded(status, { 0: { status: emptyStatus, path: '.webgal-status.json' } });
   assert.doesNotMatch(none, /data-graph="canvas"|title="分支图"/);
-  // 跳转：引用链接 / 图节点都走 openScript(scene, { jumpLine })，编辑器把目标行滚到视口中央
+  // 跳转链路：引用链接 / 图节点 / 连线胶囊都走 openScript(scene, { jumpLine })，编辑器把目标行滚到视口中央；节点 ▶ 走 playFrom(scene, 1)
   const src = readFileSync(SOURCE, 'utf8');
   assert.match(src, /const jumpToRef = \(\{ scene, line \}\) => \{ if \(scene\) openScript\(scene, \{ jumpLine: line \?\? null \}\); \};/, 'a reference site opens the scene at that line');
+  assert.match(src, /onJump: jumpToRef, onPlay: \(scene\) => playFrom\(scene, 1\)/, 'lanes / capsules reuse the reference-site jump; the node ▶ plays the scene from line 1 (starts the preview when needed)');
   assert.match(src, /el\.scrollTop = Math\.max\(0, 10 \+ \(line - 1\) \* LINE_HEIGHT - \(el\.clientHeight - LINE_HEIGHT\) \/ 2\);/, 'jumpTo centres the target line in the viewport');
   assert.match(src, /await bridge\.run\(\{ a: 'asset', dir, cleanup: rels \}\)/, 'cleanup goes through the command channel as one batch');
-  // 交互静态守卫：拖拽 4px 阈值后才算拖动并压掉随后的 click；Ctrl + 滚轮用原生非被动监听（React onWheel 是被动的）
-  assert.match(src, /if \(!d\.moved && Math\.hypot\(dx, dy\) < DRAG_THRESHOLD\) return;/, 'a drag starts only past the 4px threshold');
-  assert.match(src, /onClick: \(\) => \{ if \(!suppressRef\.current\) onOpen\(n\.file\); \}/, 'a click that ended a drag does not open the script');
+  // 交互静态守卫：按下时不捕获指针、不 preventDefault；5px 阈值后才进入拖拽态并捕获；拖过的手势其 pointerup 不激活节点，下一次按下复位；
+  // 节点在 pointerup 上激活（不依赖 click）；▶ 按钮 stopPropagation；Ctrl + 滚轮用原生非被动监听（React onWheel 是被动的）
+  assert.match(src, /const DRAG_THRESHOLD = 5;/, 'the drag threshold is 5px');
+  assert.match(src, /if \(!d\.moved && Math\.hypot\(dx, dy\) < DRAG_THRESHOLD\) return;/, 'a drag starts only past the threshold');
+  assert.match(src, /if \(!d\.moved\) \{ d\.moved = true; movedRef\.current = true; setDragging\(true\); interactedRef\.current = true; d\.el\.setPointerCapture\?\.\(d\.id\); \}/, 'pointer capture starts only once the drag is real');
+  assert.doesNotMatch(src, /const onPointerDown = \(e\) => \{[^}]*?e\.preventDefault\(/, 'pointerdown never prevents default (that would eat the activation)');
+  assert.match(src, /onPointerUp: activate\(\(\) => onOpen\(n\.file\)\),/, 'nodes activate on pointerup, gated by movedRef through activate()');
+  assert.match(src, /const activate = \(fn\) => \(e\) => \{ if \(e\.button === 0 && !movedRef\.current\) fn\(\); \};/, 'a gesture that dragged never activates what it ends on');
+  assert.match(src, /onPointerUp: \(e\) => \{ e\.stopPropagation\(\); activate\(\(\) => onPlay\(n\.file\)\)\(e\); \}/, 'the hover ▶ stops propagation so the node does not also open');
+  assert.match(src, /movedRef\.current = false;\s*setDragging\(false\);\s*if \(e\.button !== 0\) return;/, 'every pointerdown resets the gesture state, so a lost pointerup cannot lock the nodes');
   assert.match(src, /el\.addEventListener\('wheel', onWheel, \{ passive: false \}\);/, 'Ctrl + wheel zoom needs a non-passive listener to preventDefault');
   assert.match(src, /if \(!e\.ctrlKey\) return;/, 'plain wheel events are left to the page');
 });
@@ -324,6 +343,9 @@ test('story graph view helpers: fit never exceeds 1:1, zoom keeps the pointer fi
   const issues = mod.graphVisibility(graph.nodes, graph.lanes, { issuesOnly: true });
   assert.deepEqual([...issues.nodes.values()], [0.18, 0.18, 0.18, 0.18, 1, 1], 'issues only: orphan and missing nodes stay, the rest fade');
   assert.deepEqual([...issues.lanes.values()], [0.18, 0.18, 0.18, 0.18, 0.7], 'and only broken lanes stay visible');
+  // 有 Lint 问题的节点也算异常：仅异常时和孤立 / 缺失节点一起留下
+  const withIssues = mod.graphVisibility(graph.nodes, graph.lanes, { issuesOnly: true, issues: { 'x.txt': { errors: 1, warnings: 0 }, 'end.txt': { errors: 0, warnings: 2 } } });
+  assert.deepEqual([...withIssues.nodes.values()], [0.18, 0.18, 1, 1, 1, 1], 'scenes with lint errors or warnings stay visible under 仅异常');
   // 字宽估算：CJK 按 1em、ASCII 按 0.56em，超宽截断加省略号
   assert.deepEqual(mod.fitText('放学后的天台', 100, 12.5), { text: '放学后的天台', width: 75 }, 'six CJK characters at 12.5px are 75px wide');
   assert.equal(mod.fitText('chapter2_soyo', 60, 10.5).text, 'chapter2…', 'ASCII is estimated at 0.56em and truncated with an ellipsis');
