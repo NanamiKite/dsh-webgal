@@ -29,11 +29,20 @@ test('refreshStatus writes a snapshot with story, scenes, assets, diagnostics an
   assert.equal(status.sceneHashes['start.txt'], hashText(readFileSync(path.join(dir, 'game/scene/start.txt'), 'utf8')));
   assert.equal(status.storyHash, hashText(JSON.stringify(status.story)));
   assert.deepEqual(status.assetSources, {});
-  // 资源描述与引用计数：描述来自 assets_meta.json；引用按 linter 的规则数语句（start.txt 引 bg/room.jpg、hero/smile.png、summer.mp3、V3.ogg、rain.wav 各一次）
+  // 资源描述与引用位置：描述来自 assets_meta.json；引用按 linter 的规则列出语句位置（VALID_PROJECT 的 start.txt 引 bg/room.jpg、hero/smile.png、summer.mp3、V3.ogg、rain.wav 各一次）
   assert.deepEqual(status.assetDescriptions, { 'bgm/summer.mp3': 'Calm theme' });
   assert.deepEqual(status.assetRefs, {
-    'background/bg/room.jpg': 1, 'figure/hero/smile.png': 1, 'bgm/summer.mp3': 1, 'vocal/V3.ogg': 1, 'vocal/rain.wav': 1,
+    'background/bg/room.jpg': [{ scene: 'start.txt', line: 2 }], 'figure/hero/smile.png': [{ scene: 'start.txt', line: 3 }], 'bgm/summer.mp3': [{ scene: 'start.txt', line: 4 }],
+    'vocal/V3.ogg': [{ scene: 'start.txt', line: 5 }], 'vocal/rain.wav': [{ scene: 'start.txt', line: 6 }],
   });
+  // 分支图随快照下发：start.txt 是入口，chapter2.txt 跳回 start.txt（成环，所以不是终幕），orphan.txt 不可达；
+  // choose 的 `Stay home:home` 是 label 跳转，不是场景边
+  const graph = status.storyGraph;
+  assert.equal(graph.start, 'start.txt');
+  assert.deepEqual(graph.nodes.map((n) => [n.id, n.isStart, n.isEnding, n.isOrphan]), [['chapter2.txt', false, false, false], ['orphan.txt', false, false, true], ['start.txt', true, false, false]]);
+  assert.deepEqual(graph.edges.map((e) => [e.from, e.to, e.source, e.broken]), [['chapter2.txt', 'start.txt', 'script', false], ['start.txt', 'chapter2.txt', 'script', false], ['start.txt', 'chapter2.txt', 'script', false]], 'script edges only (choose + changeScene from start, changeScene back from chapter2); the fixture outline declares no branches');
+  // 环不会让分层死循环：start 在第 0 层，chapter2 在第 1 层；孤立节点在最后一层
+  assert.deepEqual(graph.layers, [['start.txt'], ['chapter2.txt'], ['orphan.txt']]);
   // 每个素材的 mtime（ISO），面板附在缩略图 / 音频 URL 后当版本号（scene/ 也算资源目录，一并记录）
   assert.deepEqual(Object.keys(status.assetMtimes).sort(), ['background/bg/room.jpg', 'bgm/summer.mp3', 'figure/hero/figure.json', 'figure/hero/smile.png', 'scene/chapter2.txt', 'scene/orphan.txt', 'scene/start.txt', 'vocal/V3.ogg', 'vocal/rain.wav']);
   assert.match(status.assetMtimes['bgm/summer.mp3'], /^\d{4}-\d{2}-\d{2}T/);

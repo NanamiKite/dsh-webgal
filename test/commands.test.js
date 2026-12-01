@@ -316,6 +316,29 @@ test('replacing a placeholder bgm .mp3 with an .ogg rewrites every scene referen
   assert.equal(meta['bgm/summer.mp3'], undefined);
 });
 
+test('cleanup deletes several unused assets at once, drops their assets_meta entries and refreshes the snapshot', async t => {
+  const { root, run } = setup(t);
+  materialize(root, {
+    ...VALID_PROJECT,
+    'game/background/unused.jpg': '',
+    'game/figure/leftover.png': '',
+    'assets_meta.json': JSON.stringify({ 'bgm/summer.mp3': { source: 'placeholder' }, 'background/unused.jpg': { source: 'placeholder' }, 'figure/leftover.png': { source: 'upload' } }),
+  });
+  refreshStatus(root);
+  assert.equal(readStatus(root).assetRefs['background/unused.jpg'], undefined, 'unused: no reference sites');
+  const result = await run({ a: 'asset', dir: 'game-project', cleanup: ['background/unused.jpg', 'figure/leftover.png'] });
+  assert.equal(result.kind, 'success');
+  assert.match(result.text, /^Deleted 2 unused assets: background\/unused\.jpg, figure\/leftover\.png\.$/);
+  assert.equal(existsSync(path.join(root, 'game/background/unused.jpg')), false);
+  assert.equal(existsSync(path.join(root, 'game/figure/leftover.png')), false);
+  const meta = JSON.parse(readFileSync(path.join(root, 'assets_meta.json'), 'utf8'));
+  assert.deepEqual(Object.keys(meta), ['bgm/summer.mp3'], 'meta entries removed, referenced asset untouched');
+  assert.equal(readStatus(root).assets.background.includes('unused.jpg'), false, 'snapshot refreshed');
+  // 路径越界或不存在：逐个报失败，其余照删；不需要附件
+  const mixed = await run({ a: 'asset', dir: 'game-project', cleanup: ['background/bg/room.jpg', 'bgm/nowhere.mp3', '../escape.txt'] });
+  assert.match(mixed.text, /^Deleted 1 unused asset: background\/bg\/room\.jpg\. Failed: bgm\/nowhere\.mp3: Cannot delete game\/bgm\/nowhere\.mp3: it does not exist\.; \.\.\/escape\.txt: Unsupported asset kind/);
+});
+
 test('a long multi-line script with special characters round-trips through the JSON rawInput', async t => {
   const { root, run } = setup(t);
   materialize(root, VALID_PROJECT);

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseScene } from '../src/parser.js';
-import { checkAssets, countAssetRefs, normalizeRef } from '../src/linter-assets.js';
+import { checkAssets, assetRefSites, countAssetRefs, normalizeRef } from '../src/linter-assets.js';
 
 const ASSETS = {
   background: ['bg/room.jpg', 'Title.png'],
@@ -69,10 +69,12 @@ test('normalizeRef strips query strings, leading ./ and backslashes', () => {
   assert.equal(normalizeRef('a\\b.png'), 'a/b.png');
 });
 
-test('countAssetRefs counts statements per "<dir>/<file>" with the same rules as checkAssets', () => {
-  const refs = countAssetRefs(parseScene([
+test('assetRefSites lists every reference site (scene + 1-based line), skips comments, and countAssetRefs is its count view', () => {
+  const tagged = (scene, text) => parseScene(text).map((s) => ({ ...s, scene }));
+  const start = tagged('start.txt', [
+    '; changeBg:bg/room.jpg 在注释里，不算',
     'changeBg:bg/room.jpg -next;',
-    'changeBg:bg/room.jpg -next;',
+    '',
     'changeFigure:hero/smile.png -left;',
     'bgm:summer.mp3;',
     'bgm:none;',
@@ -80,11 +82,17 @@ test('countAssetRefs counts statements per "<dir>/<file>" with the same rules as
     'character:hero;',
     'changeFigure:nope.png;',
     'WebGAL:plain dialogue;',
-    '',
-  ].join('\n')));
-  assert.deepEqual(refs, {
-    'background/bg/room.jpg': 2, 'figure/hero/smile.png': 1, 'bgm/summer.mp3': 1, 'vocal/V3.ogg': 1, 'figure/hero/figure.json': 1,
-    'figure/nope.png': 1, // 引用了不存在的文件也计数：面板只按现有资源列表显示，不会画出来
-  });
+  ].join('\n'));
+  const chapter2 = tagged('chapter2.txt', 'changeBg:bg/room.jpg -next;\nbgm:summer.mp3;\n');
+  const sites = assetRefSites([...start, ...chapter2]);
+  assert.deepEqual(sites['background/bg/room.jpg'], [{ scene: 'chapter2.txt', line: 1 }, { scene: 'start.txt', line: 2 }], 'sorted by scene then line; the comment line is not counted, the blank line still shifts the line number');
+  assert.deepEqual(sites['figure/hero/smile.png'], [{ scene: 'start.txt', line: 4 }]);
+  assert.deepEqual(sites['bgm/summer.mp3'], [{ scene: 'chapter2.txt', line: 2 }, { scene: 'start.txt', line: 5 }], 'cross-scene sites');
+  assert.equal(sites['bgm/none'], undefined, 'none clears and is not a reference');
+  assert.deepEqual(sites['vocal/V3.ogg'], [{ scene: 'start.txt', line: 7 }], 'dialogue -voice args are vocal references');
+  assert.deepEqual(sites['figure/hero/figure.json'], [{ scene: 'start.txt', line: 8 }], 'character:x implies figure/x/figure.json');
+  assert.deepEqual(sites['figure/nope.png'], [{ scene: 'start.txt', line: 9 }], 'references to missing files are listed too');
+  assert.deepEqual(countAssetRefs([...start, ...chapter2]), Object.fromEntries(Object.entries(sites).map(([k, v]) => [k, v.length])), 'count view derives from the sites');
   assert.deepEqual(countAssetRefs([]), {});
+  assert.deepEqual(assetRefSites([]), {});
 });

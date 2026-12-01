@@ -65,22 +65,31 @@ export function checkAssets(file, statements, assets) {
 }
 
 /**
- * 统计每个资源文件被多少条剧本语句引用，键为 "<dir>/<file>"（与 assets_meta.json 同形）。
- * 只数解析成功的指令（changeBg / changeFigure / bgm / playEffect / 对白 -配音 等，与 checkAssets 同一套 ASSET_COMMANDS 规则）；
- * 引用了不存在文件的语句照常计数——面板按现有资源列表显示，不存在的不会被画出来。
+ * 列出每个资源文件被哪些剧本语句引用，键为 "<dir>/<file>"（与 assets_meta.json 同形），
+ * 值为 [{ scene, line }]（line 为 1-based 物理行号），按文件名、行号排序。
+ * 只看解析成功的指令（changeBg / changeFigure / bgm / playEffect / 对白 -配音 等，与 checkAssets 同一套 ASSET_COMMANDS 规则）；
+ * parseScene 已跳过 `;` 注释行与空行，所以注释里的文件名不算引用。引用了不存在文件的语句照常列出——面板按现有资源列表显示，不存在的不会被画出来。
+ * @param statements 每条带 scene 字段（各场景 parseScene 结果加上文件名后合并）
  */
-export function countAssetRefs(statements) {
+export function assetRefSites(statements) {
   const refs = {};
-  const add = (dir, ref) => { if (ref && ref !== 'none') refs[`${dir}/${ref}`] = (refs[`${dir}/${ref}`] ?? 0) + 1; };
+  const add = (dir, ref, s) => { if (ref && ref !== 'none') (refs[`${dir}/${ref}`] ??= []).push({ scene: s.scene, line: s.line }); };
   for (const s of statements) {
+    if (s.kind === 'comment') continue;
     if (s.kind === 'dialogue') {
-      for (const arg of s.args) if (AUDIO_EXT.test(arg)) add('vocal', arg.slice(1));
+      for (const arg of s.args) if (AUDIO_EXT.test(arg)) add('vocal', arg.slice(1), s);
       continue;
     }
     if (s.kind !== 'command') continue;
-    if (s.command === 'character') { add('figure', `${s.content.split('.')[0]}/figure.json`); continue; }
+    if (s.command === 'character') { add('figure', `${s.content.split('.')[0]}/figure.json`, s); continue; }
     const dir = ASSET_COMMANDS[s.command];
-    if (dir) add(dir, normalizeRef(s.content));
+    if (dir) add(dir, normalizeRef(s.content), s);
   }
+  for (const key of Object.keys(refs)) refs[key].sort((a, b) => (a.scene < b.scene ? -1 : a.scene > b.scene ? 1 : a.line - b.line));
   return refs;
+}
+
+/** 每个资源被多少条语句引用（assetRefSites 的计数视图，面板显示「n 处引用」用）。 */
+export function countAssetRefs(statements) {
+  return Object.fromEntries(Object.entries(assetRefSites(statements)).map(([key, sites]) => [key, sites.length]));
 }
