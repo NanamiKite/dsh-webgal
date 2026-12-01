@@ -160,8 +160,31 @@ window.__ModuleLoader__.load({
       return { value: parts.join('\n') };
     }
 
-    /** 工程相对会话工作区的路径（"." 表示工作区根本身）→ game/scene 下某个脚本的相对路径。 */
+    /** 工程相对会话工作区的路径（"." 表示工作区根本身）→ game/scene 下某个脚本文件的相对路径。 */
     const scenePath = (dir, scene) => `${dir === '.' ? '' : `${dir}/`}game/scene/${scene}`;
+
+    /**
+     * 订阅状态文件变化，返回 stop()。
+     * workspaceFiles.changes 返回的是 Follower（AsyncIterable）：只有 dispose() 方法，没有 unsubscribe，
+     * 而 dispose 依赖 this——必须绑定在对象上调用。曾经把它当裸函数存进清理函数，卸载时 this 为 undefined，
+     * 在 React 清理阶段抛 "reading 'disposed'"，被 rightbar.session 的错误边界吃掉，整块侧栏内容消失。
+     */
+    function subscribeChanges(files, sessionId, onChange) {
+      let changes;
+      let stopped = false;
+      (async () => {
+        try {
+          changes = await files.changes(sessionId, STATUS_FILE);
+          if (stopped) { changes.dispose?.(); return; }
+          for await (const frame of changes) {
+            if (stopped) break;
+            // 契约（WorkspaceFileWatchFrame）：先 { kind: 'ready' }，之后每次文件失效 { kind: 'change', change }
+            if (frame?.kind === 'change') onChange();
+          }
+        } catch { /* 流不可用：调用方退回手动刷新 */ }
+      })();
+      return () => { stopped = true; changes?.dispose?.(); };
+    }
 
     /** 在会话工作区内定位状态文件并读取；返回 { status, path } 或 { none } 或 { error }。 */
     async function loadStatus(files, sessionId) {
@@ -495,20 +518,8 @@ window.__ModuleLoader__.load({
         const run = (quiet) => { const n = ++revision; load(quiet).then(() => { if (alive && n === revision) setUpdating(false); }); };
         run(false);
         // 订阅状态文件变化：Host 每次工具或面板写入后重写它，面板自动重读
-        let unsubscribe;
-        (async () => {
-          try {
-            const changes = await files.changes(sessionId, STATUS_FILE);
-            if (!alive) return;
-            unsubscribe = changes.unsubscribe ?? changes.dispose;
-            for await (const frame of changes) {
-              if (!alive) break;
-              // 契约（WorkspaceFileWatchFrame）：先 { kind: 'ready' }，之后每次文件失效 { kind: 'change', change }
-              if (frame?.kind === 'change') run(true);
-            }
-          } catch { /* 流不可用：退回手动刷新 */ }
-        })();
-        return () => { alive = false; unsubscribe?.(); };
+        const stop = subscribeChanges(files, sessionId, () => { if (alive) run(true); });
+        return () => { alive = false; stop(); };
       }, [load, files, sessionId]);
 
       // 量容器宽度：宽面板（弹出/全屏）时概览切左右两栏
@@ -706,24 +717,30 @@ window.__ModuleLoader__.load({
 
     return {
       inject: ['slots', 'locale', 'sidebarRightTabs', 'sidebarRight', 'remote', 'remote.workspaceFiles', 'remote.commands', 'fileUpload'],
-      // 测试用：与 src/hash.js 做一致性比对
+      // 测试用：与 src/hash.js 做一致性比对；subscribeChanges 单测“卸载时 dispose 必须绑定调用”
       hashText,
+      subscribeChanges,
       apply(ctx) {
-        const localeOf = () => ctx.locale.getSnapshot().active;
-        const t = (key) => strings(localeOf())[key] ?? key;
+        // 在 apply 时把要用的服务都取出来绑好，之后的回调不再碰 ctx：
+        // Cordis 上下文一旦失活，ctx.xxx 会抛 "cannot get required service in inactive context"，
+        // 而这些回调是右侧栏渲染指南页时调用的——抛错会被侧栏的错误边界吃掉，整个侧栏内容消失。
+        const getLocale = ctx.locale.getSnapshot.bind(ctx.locale);
+        const remote = ctx.remote;
+        const fileUpload = ctx.fileUpload;
+        const sidebarRight = ctx.sidebarRight;
+        const t = (key) => strings(getLocale().active)[key] ?? key;
+        // 面板交给宿主的回调绝不能抛；真出错就写进窗口标题，不开 DevTools 也看得见
+        const safe = (key) => () => { try { return t(key); } catch (error) { document.title = `⚠ webgal: ${error.message}`; return 'WebGAL'; } };
         ctx.effect(() => ctx.sidebarRightTabs.register({
           id: ID, kind: KIND, priority: 'extension',
-          title: () => t('tabTitle'),
-          guide: [{
-            id: 'project', order: 30, title: () => t('guideTitle'), description: () => t('guideDescription'),
-            icon: () => React.createElement('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, 'aria-hidden': true },
-              React.createElement('path', { d: 'M2 3.5h12a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H9l-3 2.5V11.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1z', strokeLinejoin: 'round' })),
-          }],
+          title: safe('tabTitle'),
+          // 不传 icon：宿主会画默认的立方体图标，少一个跨模块渲染的组件就少一种崩法
+          guide: [{ id: 'project', order: 30, title: safe('guideTitle'), description: safe('guideDescription') }],
         }), 'webgal: tab type');
 
         ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
           name: 'sidebar.right.pane.tab', key: ID, locale: NS,
-          inject: (sessionId) => ({ sessionId, files: ctx.remote.workspaceFiles, commands: ctx.remote.commands, fileUpload: ctx.fileUpload, sidebarRight: ctx.sidebarRight, locale: localeOf() }),
+          inject: (sessionId) => ({ sessionId, files: remote.workspaceFiles, commands: remote.commands, fileUpload, sidebarRight, locale: getLocale().active }),
         }, Panel)), 'webgal: panel body');
       },
     };
