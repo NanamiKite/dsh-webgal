@@ -36,11 +36,11 @@
 |---|---|
 | 顶栏 | `< 返回`（有未保存修改先确认）· **场景下拉**：列出 `game/scene/` 下全部 `.txt`，直接切换，`isDirty` 时先确认 · `?` 语法速查浮层 · **Lint 胶囊**：只算当前文件，绿 `✓ 0` / 红 `n 个错误` / 琥珀 `m 个警告`，点它展开或收起底部诊断 · `▶ 预览`：预览在跑就新标签页打开地址，没跑就一键启动 · `保存`（tooltip 带 `Ctrl+S`；有修改时高亮并带圆点，无修改时禁用） |
 | 快捷插入条 | `背景 / 立绘 / BGM / 语音 / 分支` 五个按钮，各弹一个列表，内容是工程里 `game/background`、`game/figure`、`game/bgm`、`game/vocal` 的真实文件和其他场景文件。选中后在光标处插入合法语句并保持焦点：`changeBg:background/x -next;`、`changeFigure:figure/x -left;`、`bgm:bgm/x;`、配音 `-x.ogg`（WebGAL 没有独立语音指令，`+ 语音` 把 `-文件名` 加在当前对话行的分号前）、`choose:选项:场景|选项:场景;`（第二个去向自动取列表里的下一个场景，选项文字用章节标题，按需改） |
-| 编辑区 | 左侧行号槽 + 右侧编辑面（透明 `textarea` 叠在同字体 / 同内边距 / 同行高的着色层 `<pre>` 上）。textarea 关软换行（`wrap="off"`、`white-space: pre`，超长行横向滚动），每条逻辑行严格 1 行高，行号、着色层、当前行高亮与文本 1:1 对齐，三者 `scrollTop` 都跟 textarea 同步。**轻量语法着色**：指令关键字（`changeBg:` 等）主色加粗、`-flag` 青灰、说话人前缀深琥珀加粗、台词正文常规、注释灰斜体、分号弱化。当前行在着色层里有一条极淡主色底条，行号槽对应行号主色加粗。有诊断的行整行标红 / 标黄，点行号跳到那一行。`Ctrl+S`（macOS `Cmd+S`）保存 |
+| 编辑区 | 左侧行号槽 + 右侧编辑面（透明 `textarea` 叠在同字体 / 同内边距 / 同行高的着色层 `<pre>` 上）。textarea 关软换行（`wrap="off"`、`white-space: pre`，超长行横向滚动），每条逻辑行严格 1 行高，行号、着色层、当前行高亮与文本 1:1 对齐，三者 `scrollTop` 都跟 textarea 同步。为防止 `pre` 长行把 flex 子项撑宽，编辑区根、左右两栏、编辑器包装层、右栏与 `textarea` 自身全部 `min-width: 0; overflow: hidden` / `max-width: 100%`——横向滚动条只出现在编辑器内部，顶栏「保存」与右侧舞台永不被顶出可视区。**轻量语法着色**：指令关键字（`changeBg:` 等）主色加粗、`-flag` 青灰、有名字的说话人前缀深琥珀加粗、旁白行开头的 `:` 与行尾分号一样弱化浅灰、台词正文常规、注释灰斜体。当前行在着色层里有一条极淡主色底条，行号槽对应行号主色加粗。有诊断的行整行标红 / 标黄，点行号跳到那一行。`Ctrl+S`（macOS `Cmd+S`）保存 |
 | 舞台（右侧） | **光标跟随舞台**：纯 HTML/CSS 的 16:9 画面，按光标所在行实时还原当前帧——背景 `object-fit: cover` 全铺、左 / 中 / 右三槽位立绘底部对齐 `object-fit: contain`、底部半透明对话框（角色名胶囊 + 台词）；`choose` 行在画面中央渲染选项按钮（目标是本文件的 `label:` 行就把光标跳过去，是别的 `.txt` 就切场景）、`intro` 行深色遮罩居中独白、`changeScene` 行居中 `→ x.txt` 跳转提示（可点）。左上角深色胶囊微标显示 `L<行号>` 与当前 BGM。光标停在纯演出指令（`changeBg` / `changeFigure` / `bgm` / `label`）上时不显示对话框，构图一目了然。引用了不存在的素材时显示「缺图 …」占位，不出现破图。容器宽度 ≥ 720 时自动显示，更窄自动收起，顶栏的舞台按钮可手动切换（手动优先） | 状态由 `src/stage.js` 的 `deriveStageState(script, cursorLine)` 推导，与浏览器半侧逐字同源；防闪烁：背景 / 立绘 `<img>` 用固定槽位 key（`bg` / 立绘 id），换图只换 `src` 不卸载重挂 |
-| 步进条 | 舞台正下方：`‹ 上一行` / `下一行 ›`（移动光标并同步滚动编辑器）、`▶ 从此幕试玩`（走编辑器同步 WebSocket，从光标所在场景的第 1 行开始；行级 `sentenceId` 需要 Host 侧命令透传，暂未开） | — |
+| 步进条 | 舞台正下方：`‹ 上一行` / `下一行 ›`（移动光标并同步滚动编辑器）、`▶ 从此行试玩`（走编辑器同步 WebSocket；把光标行号透传成引擎的 `sentenceId`，直接停在那一行） | `/webgal preview {action:"jump", scene, line}`：Host 用 `parseScene` 把行号换成语句下标 |
 | 状态条 | 浅灰圆角胶囊列出当前帧生效的资源，带槽位前缀：`BG x.jpg` / `左 soyo.png` / `右 anon.png` / `BGM x.wav` | — |
-| 素材托盘 | 状态条下方可滚动，Tab 切换 `背景 / 立绘 / 音频`（复用资源列表与 `assetUrl()`）：背景是 16:9 缩略图网格，立绘是棋盘格 3:4 网格并带 `左 / 中 / 右` 槽位预设开关，点缩略图在光标处插入 `changeBg:` / `changeFigure:<slot>`；音频是紧凑列表，小按钮试听、点名称插入 `bgm:`（语音则是 `-file` 参数）。舞台打开时顶部插入条只保留 `+ 分支`，舞台收起后全部菜单回到顶部 | — |
+| 素材托盘 | 状态条下方常驻可滚动，Tab 切换 `背景 / 立绘 / BGM / 语音 / 分支`（复用资源列表与 `assetUrl()`）：背景是 16:9 缩略图网格，立绘是棋盘格 3:4 网格并带 `左 / 中 / 右` 槽位预设开关，BGM / 语音是带试听钮的紧凑列表，点缩略图 / 文件名在光标处插入 `changeBg:` / `changeFigure:<slot>` / `bgm:`（语音则是 `-file` 参数）；`分支` Tab 上半列本文件已有的 `label:`（点击插入 `jumpLabel:`），下半列其他场景（点击插入 `changeScene:`）。插入的路径写相对资源目录的裸路径（`anon.png`，不带 `figure/` 前缀）。**舞台打开时顶部插入条整行隐藏**，入口全在托盘；舞台收起后顶部恢复完整 5 个按钮，浮层一律左对齐不向左溢出 | — |
 | 诊断列表 | 默认展开，只列当前文件；点一条光标和滚动条都定位到对应行 |
 
 保存是非阻塞的：**先落盘，再返回 lint 诊断**——草稿允许带错；胶囊立刻反映错误 / 警告数。唯一会拒绝保存的情况是下面的冲突。预览画面在保存后重新加载，改完就能玩到。
@@ -123,7 +123,7 @@ WebGAL 是 16:9 横屏游戏，侧边栏是竖的。面板不拉伸画面：游�
 - `story`：`patch` 与 `webgal_story` 的 `patch` 同形；`expectedHash` 是打开编辑器时的大纲指纹。
 - `write`：`scene`、`content`，与 `webgal_write_scene` 同义，先落盘再 lint；`expectedHash` 是打开脚本时的指纹。
 - `asset`：`kind`、可选 `name`、`overwrite`；`replace` 给出已有素材路径时替换它——后缀相同按原路径覆盖，后缀不同则换后缀落盘、删旧文件并改写 `assets_meta.json` / `story.json` / 场景脚本里的引用；`delete` 给出已有素材路径时删除（不需要附件）；文件来自附件（`FileBlock` 与 `ImageBlock` 都是同一种 `type: 'file'` 附件，按 `attachment.name` 取后缀，`.mp3 .ogg .wav .png .jpg .jpeg .webp` 都原样读字节）。
-- `preview`：`action` 为 `start` / `stop` / `restart` / `jump`，可选 `port`；`jump` + `scene` 走编辑器同步 WebSocket（见「从此幕试玩」），`start` + `scene` 钉住开场场景作为兜底，不带则从头开始。
+- `preview`：`action` 为 `start` / `stop` / `restart` / `jump`，可选 `port`；`jump` + `scene`（+ 可选 `line`，1-based 脚本行号，Host 用 `parseScene` 换成语句下标 `sentenceId`）走编辑器同步 WebSocket（见「从此幕试玩」），`start` + `scene` 钉住开场场景作为兜底，不带则从头开始。
 
 整段 JSON 放在命令的 `rawInput` 里。`dsh-commands` 的 `parseCommand` 只匹配「/名字」和其后的分隔符，其余字节原样交给 handler，不裁剪、不转义；wire 上 `line` 是普通字符串，走 WebSocket，单帧上限是 `ws` 默认的 100 MiB，所以多行、引号、反斜杠、 emoji 和几十万字符的脚本都不需要另外编码（`test/commands.test.js` 有一条 6000 行的往返用例）。命令声明了 `recordInput: false`，脚本正文不会重复进入会话日志；但每次保存都会像其他斜杠命令一样在对话里留下一张命令卡片，这是 DSH 对用户操作的审计记录。Host 返回的结果文本不再透传到面板：成功体现在重读后的列表、胶囊和预览按钮上，只有错误显示在红色横幅里。
 

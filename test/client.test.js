@@ -232,7 +232,7 @@ test('the outline editor renders every story field on two-row character cards an
   assert.match(script, /<a href="http:\/\/127\.0\.0\.1:7904\/" target="_blank"[^>]*>.*?预览<\/a>/, 'a running preview is one click away from the editor');
   // 全高度布局：主区不滚，编辑器吃掉剩余高度
   assert.match(script, /display:flex;flex-direction:column;flex:1 1 auto;min-width:0;min-height:0;overflow:hidden/, 'script view: the main area does not scroll');
-  assert.match(script, /flex:1 1 0;min-height:180px;margin-top:8px;min-width:0;gap:0"><div style="display:flex;flex:1 1 auto;min-width:0;min-height:0"><div aria-hidden="true"/, 'the editor row takes the remaining height, gutter on the left (narrow container: stage hidden)');
+  assert.match(script, /flex:1 1 0;min-height:180px;margin-top:8px;min-width:0;overflow:hidden;gap:0"><div style="display:flex;flex:1 1 auto;min-width:0;min-height:0;overflow:hidden"><div aria-hidden="true"/, 'the editor row takes the remaining height, gutter on the left (narrow container: stage hidden; every level clips)');
   assert.match(script, /title="显示舞台"/, 'the stage toggle sits in the bar and offers to show it when the panel is narrow');
   // 编辑区：关软换行，每条逻辑行 1 行高；透明 textarea 叠在同字体 / 同内边距 / 同行高的着色层上
   assert.match(script, /<textarea[^>]*wrap="off"[^>]*white-space:pre/, 'soft wrap is off so gutter numbers stay 1:1 with logical lines');
@@ -253,15 +253,17 @@ test('the outline editor renders every story field on two-row character cards an
   assert.match(conflict, /仍然覆盖/);
 });
 
-test('insertStatement keeps the inserted statement on its own line and reports the caret right after it', () => {
+test('insertStatement keeps the inserted statement on its own line without splitting the current line', () => {
   const { insertStatement } = loadClientSpec().factory(requireReact);
-  // 光标在行中：前后各补一个换行，光标落在插入文本之后（末尾补的换行不算）
-  assert.deepEqual(insertStatement('a;b;c', 2, 2, 'X;'), { content: 'a;\nX;\nb;c', caret: 5 });
-  // 替换选区时保留选区后面的内容
+  // 光标在非空行中间：挪到行尾另起一行，当前行原样保留，光标落在新行末尾
+  assert.deepEqual(insertStatement('a;b;c', 2, 2, 'X;'), { content: 'a;b;c\nX;', caret: 8 }, 'mid-line: the line is not split');
+  assert.deepEqual(insertStatement('祥子:今天天气真好;', 5, 5, 'changeBg:a.jpg -next;'), { content: '祥子:今天天气真好;\nchangeBg:a.jpg -next;', caret: 32 }, 'a dialogue line is never cut in half');
+  // 替换选区（跨行或同行）仍按普通替换处理，前后按需补换行
   assert.deepEqual(insertStatement('a;OLD;b;', 2, 5, 'X;'), { content: 'a;\nX;\n;b;', caret: 5 });
-  // 行首 / 文末 / 空文本：不补多余的换行
+  // 行首 / 行尾 / 空行 / 文末 / 空文本：原地写入，不补多余的换行
   assert.deepEqual(insertStatement('\nfoo;', 0, 0, 'X;'), { content: 'X;\nfoo;', caret: 2 });
   assert.deepEqual(insertStatement('a;', 2, 2, 'X;'), { content: 'a;\nX;', caret: 5 });
+  assert.deepEqual(insertStatement('a;\n\nb;', 3, 3, 'X;'), { content: 'a;\nX;\nb;', caret: 5 }, 'an empty line is used in place');
   assert.deepEqual(insertStatement('', 0, 0, 'X;'), { content: 'X;', caret: 2 });
 });
 
@@ -297,8 +299,9 @@ test('the outline editor seeded with addChapter appends an empty chapter and foc
 });
 
 test('the script editor shows a cursor-following stage beside the editor when the panel is wide', () => {
+  const src = readFileSync(SOURCE, 'utf8');
   const status = {
-    title: 'T', story: { title: 'T', characters: [], chapters: [] }, scenes: ['chapter1.txt'], assetMtimes: {},
+    title: 'T', story: { title: 'T', characters: [], chapters: [] }, scenes: ['chapter1.txt', 'start.txt'], assetMtimes: {},
     assets: { background: ['night_sky.jpg'], figure: ['soyo.png', 'anon.png'], bgm: ['after_school.wav'], vocal: [] }, diagnostics: [], summary: { errors: 0, warnings: 0 }, preview: 'http://127.0.0.1:7904/', updatedAt: null,
   };
   const content = [
@@ -331,28 +334,32 @@ test('the script editor shows a cursor-following stage beside the editor when th
   assert.match(dialogue, /<span style="[^"]*background:rgba\(15, 23, 42, 0\.72\)[^"]*" title="bgm\/after_school\.wav">♪ after_school\.wav<\/span>/, 'bgm marker is a dark pill');
   // 状态条：浅灰圆角胶囊 + 槽位前缀，无硬边框
   assert.match(dialogue, /background:var\(--dsw-alias-bg-layer-2[^"]*\)[^"]*">BG night_sky\.jpg<\/span>/, 'status bar: BG prefix');
-  // 着色：指令关键字主色加粗、flag 青灰、台词正文常规
-  assert.match(dialogue, /<span style="color:var\(--dsw-alias-brand-primary[^"]*\);font-weight:600">changeBg<\/span><span style="color:var\(--dsw-alias-brand-primary[^"]*\);font-weight:600">:<\/span>/, 'command keyword is accent + bold');
-  assert.match(dialogue, /<span style="color:var\(--dsw-alias-label-secondary[^"]*\)"> -next<\/span>/, 'flags are muted blue-grey');
-  assert.match(dialogue, /<span style="color:var\(--dsw-alias-label-tertiary[^"]*\)">;<\/span>/, 'the semicolon is de-emphasised');
-  assert.match(dialogue, /title="figure\/soyo\.png"[^>]*>左 soyo\.png<\/span>/, 'status bar: 左 slot prefix');
-  assert.match(dialogue, /<span style="[^"]*"[^>]*>右 anon\.png<\/span>/, 'status bar: 右 slot prefix');
-  assert.match(dialogue, /<span style="[^"]*">BGM after_school\.wav<\/span>/, 'status bar: BGM prefix');
   // 着色：指令关键字主色加粗、flag 青灰、分号弱化、注释灰斜体
   assert.match(dialogue, /<span style="color:var\(--dsw-alias-brand-primary[^"]*\);font-weight:600">changeBg<\/span><span style="color:var\(--dsw-alias-brand-primary[^"]*\);font-weight:600">:<\/span>/, 'command keyword is accent + bold');
   assert.match(dialogue, /<span style="color:var\(--dsw-alias-label-secondary[^"]*\)"> -next<\/span>/, 'flags are muted blue-grey');
   assert.match(dialogue, /<span style="color:var\(--dsw-alias-label-tertiary[^"]*\)">;<\/span>/, 'the semicolon is de-emphasised');
   assert.match(dialogue, /<span style="color:var\(--dsw-alias-label-tertiary[^"]*\);font-style:italic">; 注释<\/span>/, 'comment lines are grey italics');
-  // 步进条 + 从此幕试玩
+  assert.match(dialogue, /<span style="color:var\(--dsw-alias-state-warn-primary[^"]*\);font-weight:600">祥子<\/span><span style="color:var\(--dsw-alias-state-warn-primary[^"]*\);font-weight:600">:<\/span>/, 'a named speaker is amber + bold');
+  assert.match(dialogue, /title="figure\/soyo\.png"[^>]*>左 soyo\.png<\/span>/, 'status bar: 左 slot prefix');
+  assert.match(dialogue, /<span style="[^"]*"[^>]*>右 anon\.png<\/span>/, 'status bar: 右 slot prefix');
+  assert.match(dialogue, /<span style="[^"]*">BGM after_school\.wav<\/span>/, 'status bar: BGM prefix');
+  // 步进条 + 从此行试玩（行号透传给 jump 的 sentenceId）
   assert.match(dialogue, /title="上一行"/);
   assert.match(dialogue, /title="下一行"/);
-  assert.match(dialogue, /title="从第 6 行所在场景开始试玩"[^>]*>.*?从此幕试玩<\/button>/, 'play-from-here button under the stage names the line');
-  // 素材托盘：三个 Tab + 背景 16:9 缩略图网格；点缩略图插入
-  assert.match(dialogue, /role="tab" aria-selected="true"[^>]*>背景<\/button>.*?role="tab"[^>]*>立绘<\/button>.*?role="tab"[^>]*>音频<\/button>/, 'tray tabs');
+  assert.match(dialogue, /title="从第 6 行开始试玩"[^>]*>.*?从此行试玩<\/button>/, 'play-from-line button under the stage names the line');
+  // 素材托盘：五个 Tab + 背景 16:9 缩略图网格；点缩略图插入裸文件名（不带 figure/ bgm/ 目录前缀）
+  assert.match(dialogue, /role="tab" aria-selected="true"[^>]*>背景<\/button>.*?role="tab"[^>]*>立绘<\/button>.*?role="tab"[^>]*>BGM<\/button>.*?role="tab"[^>]*>语音<\/button>.*?role="tab"[^>]*>分支<\/button>/, 'tray tabs: 背景 / 立绘 / BGM / 语音 / 分支');
   assert.match(dialogue, /<button type="button" title="night_sky\.jpg"[^>]*style="[^"]*aspect-ratio:16 ?\/ ?9[^"]*"><img src="http:\/\/127\.0\.0\.1:7904\/game\/background\/night_sky\.jpg"/, 'background thumbnails are 16:9 insert buttons');
-  // 舞台开着时顶部只留 + 分支
-  for (const label of ['背景', '立绘', 'BGM', '语音']) assert.doesNotMatch(dialogue, new RegExp(`title="插入 · ${label}"`), `no top-bar + ${label} while the stage is on`);
-  assert.match(dialogue, /title="插入 · 分支"/, '+ 分支 stays in the top bar');
+  assert.match(src, /statement: \(f\) => `changeBg:\$\{f\} -next;`/, 'background insert is a bare dir-relative path');
+  assert.match(src, /`changeFigure:\$\{file\}\$\{figureSlot === 'left' \? ' -left'/, 'figure insert is a bare dir-relative path');
+  assert.match(src, /statement: \(f\) => `bgm:\$\{f\};`/, 'bgm insert is a bare dir-relative path');
+  assert.doesNotMatch(src, /changeBg:background\/\$\{f\}|changeFigure:figure\/\$\{file\}|bgm:bgm\/\$\{f\}/, 'no doubled directory prefix in inserted statements');
+  // 舞台开着：顶部插入条整行隐藏（连 + 分支 也不留），全在托盘
+  for (const label of ['背景', '立绘', 'BGM', '语音', '分支']) assert.doesNotMatch(dialogue, new RegExp(`title="插入 · ${label}"`), `no top-bar + ${label} while the stage is on`);
+  // 分支 Tab：本文件 label 列表 + 其他场景列表
+  const branchTab = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 800, 12: true, 13: false, 14: 5, 15: 'branch', 16: 'left', 17: null });
+  assert.match(branchTab, /本文件的 label[\s\S]*?<button type="button" title="跳到 label_a"[^>]*>↳ label_a<\/button>/, 'labels in this file insert jumpLabel:');
+  assert.match(branchTab, /其他场景[\s\S]*?<button type="button" title="跳到 start\.txt"[^>]*>→ start · start\.txt<\/button>/, 'other scenes insert changeScene:');
   // 第 6 行：choose → 选项按钮；目标是本文件 label → 点它跳行，目标是别的 .txt → 切场景
   const choose = render(content, 6);
   assert.match(choose, /<button type="button" title="跳到 label_a"[^>]*>去天台<\/button>/, 'a label target is clickable in place');
@@ -374,13 +381,23 @@ test('the script editor shows a cursor-following stage beside the editor when th
   assert.match(figuresTab, /role="tab" aria-selected="true"[^>]*>立绘<\/button>/);
   assert.match(figuresTab, /title="槽位 right"[^>]*style="[^"]*border:1px solid var\(--dsw-alias-brand-primary[^"]*\)[^"]*color:var\(--dsw-alias-brand-primary[^"]*\)[^"]*">右<\/button>/, 'the chosen slot is highlighted');
   assert.match(figuresTab, /<button type="button" title="soyo\.png"[^>]*style="[^"]*aspect-ratio:3 ?\/ ?4[^"]*conic-gradient[^"]*"><img src="http:\/\/127\.0\.0\.1:7904\/game\/figure\/soyo\.png"/, 'figure thumbnails are 3:4 on a checkerboard');
-  const audioTab = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 800, 12: true, 13: false, 14: 5, 15: 'audio', 16: 'left', 17: null });
-  assert.match(audioTab, /title="插入 · after_school\.wav"[^>]*>.*?<span style="[^"]*">bgm<\/span>after_school\.wav/, 'audio rows: kind prefix + file name inserts on click');
-  assert.match(audioTab, /title="试听"[^>]*>/, 'audio rows carry a compact preview button');
-  // 窄容器：舞台自动收起，编辑器满宽；顶栏提供显示
+  const bgmTab = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 800, 12: true, 13: false, 14: 5, 15: 'bgm', 16: 'left', 17: null });
+  assert.match(bgmTab, /title="插入 · after_school\.wav"[^>]*>after_school\.wav<\/button>/, 'bgm rows: file name inserts on click');
+  assert.match(bgmTab, /title="试听"[^>]*>/, 'bgm rows carry a compact preview button');
+  const vocalTab = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 800, 12: true, 13: false, 14: 5, 15: 'vocal', 16: 'left', 17: null });
+  assert.match(vocalTab, /role="tab" aria-selected="true"[^>]*>语音<\/button>/, '语音 is its own tab, not hidden inside audio');
+  // 窄容器：舞台自动收起，编辑器满宽；顶部工具条恢复完整 5 个插入按钮（浮层左对齐），顶栏提供显示
   const narrow = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 500, 12: true, 13: false, 14: 0, 15: 'background', 16: 'left', 17: null });
   assert.doesNotMatch(narrow, /aria-label="第 1 行的舞台"/, 'no stage when narrow');
   assert.match(narrow, /title="显示舞台"/);
+  for (const label of ['背景', '立绘', 'BGM', '语音', '分支']) assert.match(narrow, new RegExp(`title="插入 · ${label}"`), `top-bar + ${label} is back when the stage is hidden`);
+  assert.match(src, /position: 'absolute', top: '100%', left: 0, right: 'auto', zIndex: 3/, 'insert popovers are left-aligned and never spill to the left');
+  // 横向溢出防护：编辑区根、左右两栏、编辑器包装层都 min-width:0 + overflow:hidden；右栏 max-width 不超过 100%
+  assert.match(src, /minHeight: 180, marginTop: 8, minWidth: 0, overflow: 'hidden', gap: stageOn \? 10 : 0 \}/, 'editor root clips');
+  assert.match(src, /flex: stageOn \? '1 1 55%' : '1 1 auto', minWidth: 0, minHeight: 0, overflow: 'hidden' \}/, 'left column clips');
+  assert.match(src, /position: 'relative', flex: '1 1 0', minWidth: 0, minHeight: 0, overflow: 'hidden' \}/, 'editor scroll wrapper clips');
+  assert.match(src, /maxWidth: 'min\(420px, 100%\)', boxSizing: 'border-box'/, 'right column never exceeds its container');
+  assert.match(src, /whiteSpace: 'pre', minWidth: 0, maxWidth: '100%', boxSizing: 'border-box',/, 'textarea itself is capped at 100%');
   // 手动开启优先于宽度
   const forced = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 500, 12: true, 13: false, 14: 0, 15: 'background', 16: 'left', 17: true });
   assert.match(forced, /aria-label="第 1 行的舞台"/, 'manual toggle wins over the width heuristic');
@@ -455,8 +472,11 @@ test('static review guards: theme tokens exist, one grid only in the wide branch
   assert.match(src, /gutterRef\.current\.scrollTop = top;\s*if \(layerRef\.current\) \{ layerRef\.current\.scrollTop = top; layerRef\.current\.scrollLeft = left; \}/, 'the gutter and the highlight layer follow the textarea scroll (both axes for the layer)');
   assert.match(src, /const SCRIPT_MAIN = \{ display: 'flex', flexDirection: 'column', flex: '1 1 auto', minWidth: 0, minHeight: 0, overflow: 'hidden'/, 'script view: the main area does not scroll');
   assert.ok(!/vocal:\$\{/.test(src), 'voice is the -file parameter on a dialogue line, never a made-up vocal: command');
-  assert.match(src, /changeBg:background\/\$\{f\} -next;/);
-  assert.match(src, /changeFigure:figure\/\$\{f\} -left;/);
+  // 插入语句写相对资源目录的裸路径（WebGAL 指令内容相对 game/<dir>/），不再带 figure/ bgm/ 目录前缀
+  assert.match(src, /statement: \(f\) => `changeBg:\$\{f\} -next;`/);
+  assert.match(src, /statement: \(f\) => `changeFigure:\$\{f\} -left;`/);
+  assert.match(src, /statement: \(f\) => `bgm:\$\{f\};`/);
+  assert.doesNotMatch(src, /changeBg:background\/\$\{f\}|changeFigure:figure\/\$\{file\}|bgm:bgm\/\$\{f\}/, 'no doubled directory prefix');
   // 单列是默认布局；grid 只出现在“宽容器且在概览”的分支与素材托盘的缩略图网格里
   const grids = src.split('\n').filter((line) => /gridTemplateColumns/.test(line));
   assert.equal(grids.length, 2, 'two grids: the asset tray thumbnail grid and the wide overview branch');
@@ -479,8 +499,8 @@ test('static review guards: theme tokens exist, one grid only in the wide branch
   assert.match(src, /\{ type: 'file', receiptId: uploaded\.value\.receiptId \}/);
   assert.match(src, /commands\.execute\(sessionId, /);
   assert.match(src, /\{ a: 'asset', dir, kind, delete: rel \}/, 'asset deletion goes through the same command channel');
-  assert.match(src, /\{ a: 'preview', dir, action, \.\.\.\(scene \? \{ scene \} : \{\}\) \}/, 'preview actions go through the command channel; disk is never edited');
-  assert.match(src, /const playFrom = \(scene\) => \(s\.previewSync \? runPreview\('jump', scene, \{ reload: false \}\) : runPreview\('start', scene\)\);/, 'connected page → WebSocket jump without reload; otherwise pin start.txt');
+  assert.match(src, /\{ a: 'preview', dir, action, \.\.\.\(scene \? \{ scene \} : \{\}\), \.\.\.\(line \? \{ line \} : \{\}\) \}/, 'preview actions go through the command channel (scene + optional line); disk is never edited');
+  assert.match(src, /const playFrom = \(scene, line = null\) => \(s\.previewSync \? runPreview\('jump', scene, \{ reload: false, line \}\) : runPreview\('start', scene\)\);/, 'connected page → WebSocket jump with the cursor line as sentenceId; otherwise pin start.txt');
   assert.match(src, /\{ a: 'write', dir, scene, content: '' \}/, 'new scenes are created empty through the write channel');
   // 音频：同一时间只放一条（模块级 currentAudio），播放中是 ■ 停止态 + 进度条
   assert.match(src, /if \(currentAudio\.el && currentAudio\.el !== el\) currentAudio\.el\.pause\(\);/, 'starting a clip stops the previous one');

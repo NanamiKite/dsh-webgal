@@ -6,6 +6,7 @@ import { DEFAULT_PORT } from './src/preview-server.js';
 import { resolveRuntimeDir } from './src/runtime.js';
 import { writeScene } from './src/scene-writer.js';
 import { rewriteAssetReferences } from './src/asset-provider.js';
+import { parseScene } from './src/parser.js';
 import { refreshStatus } from './src/status.js';
 import { readStory, writeStory } from './src/story.js';
 
@@ -40,6 +41,16 @@ async function readAttachment(ctx, ref) {
 
 const stem = file => path.basename(file).replace(/\.[^.]*$/, '');
 const extOf = file => path.extname(file).toLowerCase();
+
+/** 脚本行号（1-based）→ 引擎 sentenceId：解析场景，取第一条 startLine >= line 的语句下标；没有则 0。文件不存在 / 解析失败也回 0。 */
+export function sentenceIdAtLine(projectDir, scene, line) {
+  if (!line) return 0;
+  const full = path.join(projectDir, 'game', 'scene', scene);
+  if (!existsSync(full)) return 0;
+  const statements = parseScene(readFileSync(full, 'utf8'));
+  const index = statements.findIndex(s => s.line >= line);
+  return index < 0 ? 0 : index;
+}
 
 /**
  * @param deps.ctx 插件上下文（workingDirectory、attachments）
@@ -111,19 +122,21 @@ export function createCommands({ ctx, config, preview, assets }) {
       const verb = replace ? 'Replaced' : result.created ? 'Imported' : 'Kept existing';
       return `${verb} game/${result.path}${result.created ? '' : ' (set overwrite to replace it)'}. Reference it as: ${result.path}`;
     },
-    async preview({ action = 'start', port, scene }, root) {
+    async preview({ action = 'start', port, scene, line }, root) {
       if (action === 'stop') {
         await preview.stop(root);
         refresh(root);
         return 'Preview stopped.';
       }
-      // jump：预览页已经打开着——通过编辑器同步 WebSocket 直接切到 scene 第 1 行，不重载、不改 start.txt
+      // jump：预览页已经打开着——通过编辑器同步 WebSocket 直接切到 scene 的第 line 行（1-based，缺省 1），不重载、不改 start.txt。
+      // 引擎的 sentenceId 是解析后语句列表的下标（注释 / 空行不算），所以用 parseScene 把行号换成第一条 startLine >= line 的语句下标。
       if (action === 'jump') {
         if (!scene) throw new Error('webgal preview jump needs "scene".');
         const state = await preview.start(root, port ?? DEFAULT_PORT, { runtimeDir: resolveRuntimeDir(config.runtimeDir)?.dir ?? null, runtimeVersion: resolveRuntimeDir(config.runtimeDir)?.version ?? null });
-        preview.jump(root, scene, 0);
+        const sentenceId = sentenceIdAtLine(root, scene, line);
+        preview.jump(root, scene, sentenceId);
         refresh(root);
-        return `Jumped to ${scene}${state.syncConnected ? '' : ' (will apply once the preview page connects)'}.`;
+        return `Jumped to ${scene}${line ? ` line ${line}` : ''}${state.syncConnected ? '' : ' (will apply once the preview page connects)'}.`;
       }
       if (action === 'restart') await preview.stop(root);
       const runtime = resolveRuntimeDir(config.runtimeDir);

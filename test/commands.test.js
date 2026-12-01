@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { createCommands } from '../commands.js';
+import { createCommands, sentenceIdAtLine } from '../commands.js';
 import { createAssetService } from '../src/asset-provider.js';
 import { hashText } from '../src/hash.js';
 import { createPreviewManager } from '../src/preview-server.js';
@@ -197,6 +197,16 @@ test('preview jump switches an open preview page over the editor-sync socket wit
   await run({ a: 'preview', dir: 'game-project', action: 'jump', scene: 'start.txt' });
   assert.deepEqual((await again).payload, { sceneName: 'start.txt', sentenceId: 0 });
   assert.equal(readStatus(root).previewSync, true, 'snapshot reports the page as connected');
+  // 行级跳幕：line 是脚本行号（1-based），Host 用 parseScene 换成语句下标透传给 sentenceId。
+  // parseScene 把注释行也算作语句（kind=comment），所以下标与行号一一对应：VALID_PROJECT 的 start.txt L5 = 语句 4
+  const withLine = ws.next();
+  const jumped = await run({ a: 'preview', dir: 'game-project', action: 'jump', scene: 'start.txt', line: 5 });
+  assert.match(jumped.text, /^Jumped to start\.txt line 5\./);
+  assert.deepEqual((await withLine).payload, { sceneName: 'start.txt', sentenceId: 4 }, 'line 5 maps to statement index 4');
+  // 不存在的行号 / 文件 / 不带 line：回 0
+  assert.equal(sentenceIdAtLine(root, 'start.txt', 999), 0, 'beyond the end → 0');
+  assert.equal(sentenceIdAtLine(root, 'nowhere.txt', 3), 0, 'missing file → 0');
+  assert.equal(sentenceIdAtLine(root, 'start.txt', 0), 0, 'no line → 0');
   await ws.close();
 });
 

@@ -70,7 +70,8 @@ window.__ModuleLoader__.load({
         scriptEditor: '脚本编辑', preview: '预览', help: '语法速查', collapse: '收起',
         showStage: '显示舞台', hideStage: '收起舞台', stageLabel: (line) => `第 ${line} 行的舞台`, noBackground: '无背景',
         missingAsset: (file) => `缺图 ${file}`, jumpTo: (target) => `跳到 ${target}`, noTarget: '未指定去向',
-        prevLine: '上一行', nextLine: '下一行', playFrom: '从此幕试玩', playFromLine: (line) => `从第 ${line} 行所在场景开始试玩`, audioTab: '音频', slot: '槽位',
+        prevLine: '上一行', nextLine: '下一行', playFrom: '从此幕试玩', playFromLineLabel: '从此行试玩', playFromLine: (line) => `从第 ${line} 行开始试玩`, audioTab: '音频', slot: '槽位',
+        branchLabels: '本文件的 label', branchScenes: '其他场景', noLabels: '还没有 label: 行',
         // 语法速查浮层：[语句, 说明]。全部是 docs.openwebgal.com 与 linter 都认的写法
         helpLines: () => [
           ['说话人:文本;', '对话；每条语句以分号结尾，资源写 game/ 下的相对路径'],
@@ -125,7 +126,8 @@ window.__ModuleLoader__.load({
         scriptEditor: 'Script editor', preview: 'Preview', help: 'Syntax cheat sheet', collapse: 'Collapse',
         showStage: 'Show stage', hideStage: 'Hide stage', stageLabel: (line) => `Stage at line ${line}`, noBackground: 'No background',
         missingAsset: (file) => `Missing ${file}`, jumpTo: (target) => `Go to ${target}`, noTarget: 'No target',
-        prevLine: 'Previous line', nextLine: 'Next line', playFrom: 'Play from here', playFromLine: (line) => `Play this scene (line ${line})`, audioTab: 'Audio', slot: 'Slot',
+        prevLine: 'Previous line', nextLine: 'Next line', playFrom: 'Play from this scene', playFromLineLabel: 'Play from this line', playFromLine: (line) => `Play from line ${line}`, audioTab: 'Audio', slot: 'Slot',
+        branchLabels: 'Labels in this file', branchScenes: 'Other scenes', noLabels: 'No label: lines yet',
         helpLines: () => [
           ['Speaker:Text;', 'dialogue; every statement ends with a semicolon, assets are paths under game/'],
           ['changeBg:background/x.jpg -next;', 'background; -next runs the next statement at once'],
@@ -382,7 +384,7 @@ window.__ModuleLoader__.load({
     const BAR = { position: 'sticky', top: 0, zIndex: 2, display: 'flex', alignItems: 'center', gap: 6, margin: '0 -12px 10px', padding: '8px 12px', minWidth: 0, background: T.card, borderBottom: `1px solid ${T.border}`, borderRadius: '12px 12px 0 0' };
     const MAIN = { flex: '1 1 auto', minWidth: 0, minHeight: 0, overflowY: 'auto', padding: '0 12px 12px' };
     /** 脚本编辑页的主区：不滚，当 flex 列让编辑器吃掉除顶栏外的全部高度，textarea 自己滚。 */
-    const SCRIPT_MAIN = { display: 'flex', flexDirection: 'column', flex: '1 1 auto', minWidth: 0, minHeight: 0, overflow: 'hidden', padding: '0 12px 12px' };
+    const SCRIPT_MAIN = { display: 'flex', flexDirection: 'column', flex: '1 1 auto', minWidth: 0, minHeight: 0, overflow: 'hidden', padding: '0 12px 12px', width: '100%', maxWidth: '100%', boxSizing: 'border-box' };
 
     function Button({ primary, onClick, disabled, title, children }) {
       const [hover, setHover] = useState(false);
@@ -439,16 +441,27 @@ window.__ModuleLoader__.load({
     const Code = (text, extra) => React.createElement('code', { style: { ...style.code, ...style.ellipsis, ...extra } }, text);
 
     /**
-     * 在选区 [start, end) 处插入一条独占一行的语句：光标落在行中时前后各补一个换行，保证语句完整成行。
+     * 在选区 [start, end) 处插入一条独占一行的语句，不劈断当前行：
+     * - 光标在行中间（该行前后都有非换行内容）→ 把插入点挪到当前行行尾，另起一行写入，光标落在新行末尾；
+     * - 光标在空行 / 行首 / 行尾 → 原地写入，前后按需补换行保证语句独占一行。
      * 返回新文本和插入文本之后的光标位置（末尾补的换行不算在内），调用方据此恢复光标与焦点。
      */
     function insertStatement(content, start, end, text) {
-      const before = content.slice(0, start);
-      const after = content.slice(end);
+      // 选区覆盖多行时按普通替换处理；只保护「单行中间」的情形
+      const midLine = start === end && start > 0 && start < content.length && content[start - 1] !== '\n' && content[start] !== '\n';
+      let at = start;
+      let before = content.slice(0, start);
+      let after = content.slice(end);
+      if (midLine) {
+        const eol = content.indexOf('\n', start);
+        at = eol < 0 ? content.length : eol;
+        before = content.slice(0, at);
+        after = content.slice(at);
+      }
       const nlBefore = before.length > 0 && !before.endsWith('\n');
       const nlAfter = after.length > 0 && !after.startsWith('\n');
       const inserted = `${nlBefore ? '\n' : ''}${text}${nlAfter ? '\n' : ''}`;
-      return { content: before + inserted + after, caret: start + inserted.length - (nlAfter ? 1 : 0) };
+      return { content: before + inserted + after, caret: at + (nlBefore ? 1 : 0) + text.length };
     }
 
     /**
@@ -879,8 +892,9 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 快捷插入菜单：按钮 + 贴在按钮下方的轻量列表。点外面 / Escape 关掉；align 决定浮层贴左缘还是右缘
-     * （窄栏里靠右的按钮若贴左缘会把浮层顶出容器）。列表为空时显示一句空提示而不是禁用按钮，告诉用户去哪补文件。
+     * 快捷插入菜单：按钮 + 贴在按钮下方的轻量列表。点外面 / Escape 关掉。
+     * 浮层一律左对齐（left: 0; right: auto）且 maxWidth 280，按钮本身贴着工具条左起排布，不会向左溢出屏幕遮住行号和正文。
+     * 列表为空时显示一句空提示而不是禁用按钮，告诉用户去哪补文件。
      */
     function InsertMenu({ t, label, title, items, empty, align, disabled, onPick }) {
       const [open, setOpen] = useState(false);
@@ -894,7 +908,7 @@ window.__ModuleLoader__.load({
       return React.createElement('span', { ref, style: { position: 'relative', display: 'inline-flex', flex: 'none' }, onKeyDown: (e) => { if (e.key === 'Escape') setOpen(false); } },
         React.createElement(Button, { disabled, title, onClick: () => setOpen((v) => !v) }, ICONS.plus, ' ', label),
         open && React.createElement('div', { role: 'menu', 'aria-label': label,
-          style: { position: 'absolute', top: '100%', [align === 'right' ? 'right' : 'left']: 0, zIndex: 3, marginTop: 4, minWidth: 200, maxWidth: 280, maxHeight: 240, overflowY: 'auto', padding: 4, background: T.card, border: `1px solid ${T.border}`, borderRadius: 8, boxShadow: POPOVER_SHADOW } },
+          style: { position: 'absolute', top: '100%', left: 0, right: 'auto', zIndex: 3, marginTop: 4, minWidth: 200, maxWidth: 280, maxHeight: 240, overflowY: 'auto', padding: 4, background: T.card, border: `1px solid ${T.border}`, borderRadius: 8, boxShadow: POPOVER_SHADOW } },
           items.length === 0
             ? React.createElement('div', { style: { ...style.muted, padding: '5px 8px', fontSize: 12 } }, empty)
             : items.map((item) => React.createElement(MenuItem, { key: item.value, onClick: () => { setOpen(false); onPick(item); } }, item.label))));
@@ -932,8 +946,11 @@ window.__ModuleLoader__.load({
       const flagAt = body.search(/\s-\S/);
       const content = flagAt < 0 ? body : body.slice(0, flagAt);
       const flags = flagAt < 0 ? '' : body.slice(flagAt);
-      out.push(React.createElement('span', { key: 'h', style: isCommand ? { color: T.accent, fontWeight: 600 } : { color: T.speaker, fontWeight: 600 } }, head));
-      out.push(React.createElement('span', { key: 'c', style: isCommand ? { color: T.accent, fontWeight: 600 } : { color: T.speaker, fontWeight: 600 } }, ':'));
+      // 说话人：有名字才琥珀加粗；旁白（`:` 开头，head 为空白）的冒号弱化浅灰，与行尾分号一致
+      const speakerStyle = head.trim() === '' ? { color: T.label3 } : { color: T.speaker, fontWeight: 600 };
+      const headStyle = isCommand ? { color: T.accent, fontWeight: 600 } : speakerStyle;
+      out.push(React.createElement('span', { key: 'h', style: headStyle }, head));
+      out.push(React.createElement('span', { key: 'c', style: headStyle }, ':'));
       out.push(React.createElement('span', { key: 't', style: { color: isCommand ? T.label1 : undefined } }, content));
       if (flags) out.push(React.createElement('span', { key: 'f', style: { color: T.flag } }, flags));
       if (tail) out.push(React.createElement('span', { key: 's', style: { color: T.label3 } }, tail));
@@ -1023,12 +1040,13 @@ window.__ModuleLoader__.load({
         return [target.content.length, target.content.length];
       };
       const others = scenes.filter((scene) => scene !== target.scene);
+      // 资源列表里的文件已是相对各自目录的路径（anon.png / hero/smile.png）；WebGAL 指令内容也相对目录，直接写它，不加 figure/ bgm/ 前缀
       const menus = [
-        { key: 'background', label: t.background, items: (assets.background ?? []).map((f) => ({ value: f, label: f })), statement: (f) => `changeBg:background/${f} -next;`, align: 'left' },
-        { key: 'figure', label: t.figure, items: (assets.figure ?? []).map((f) => ({ value: f, label: f })), statement: (f) => `changeFigure:figure/${f} -left;`, align: 'left' },
-        { key: 'bgm', label: t.bgm, items: (assets.bgm ?? []).map((f) => ({ value: f, label: f })), statement: (f) => `bgm:bgm/${f};`, align: 'left' },
-        { key: 'vocal', label: t.vocal, items: (assets.vocal ?? []).map((f) => ({ value: f, label: f })), voice: true, align: 'right' },
-        { key: 'branch', label: t.branch, items: others.map((scene, index) => ({ value: scene, index, label: `${sceneLabel(scene)} · ${scene}` })), choose: true, align: 'right' },
+        { key: 'background', label: t.background, items: (assets.background ?? []).map((f) => ({ value: f, label: f })), statement: (f) => `changeBg:${f} -next;` },
+        { key: 'figure', label: t.figure, items: (assets.figure ?? []).map((f) => ({ value: f, label: f })), statement: (f) => `changeFigure:${f} -left;` },
+        { key: 'bgm', label: t.bgm, items: (assets.bgm ?? []).map((f) => ({ value: f, label: f })), statement: (f) => `bgm:${f};` },
+        { key: 'vocal', label: t.vocal, items: (assets.vocal ?? []).map((f) => ({ value: f, label: f })), voice: true },
+        { key: 'branch', label: t.branch, items: others.map((scene, index) => ({ value: scene, index, label: `${sceneLabel(scene)} · ${scene}` })), choose: true },
       ];
       const pick = (menu, item) => {
         const [start, end] = selection();
@@ -1046,11 +1064,22 @@ window.__ModuleLoader__.load({
         background: (file) => pick(menus[0], { value: file }),
         figure: (file) => {
           const [start, end] = selection();
-          return applyInsertion(insertStatement(target.content, start, end, `changeFigure:figure/${file}${figureSlot === 'left' ? ' -left' : figureSlot === 'right' ? ' -right' : ''};`));
+          return applyInsertion(insertStatement(target.content, start, end, `changeFigure:${file}${figureSlot === 'left' ? ' -left' : figureSlot === 'right' ? ' -right' : ''};`));
         },
         bgm: (file) => pick(menus[2], { value: file }),
         vocal: (file) => pick(menus[3], { value: file }),
+        // 分支 Tab：点其他场景 → 插入 changeScene:<scene>;（本文件 label 另有专门入口，见 AssetTray）
+        scene: (scene) => {
+          const [start, end] = selection();
+          return applyInsertion(insertStatement(target.content, start, end, `changeScene:${scene};`));
+        },
+        label: (label) => {
+          const [start, end] = selection();
+          return applyInsertion(insertStatement(target.content, start, end, `jumpLabel:${label};`));
+        },
       };
+      /** 本文件已有的 label:行（给托盘「分支」Tab 用）。 */
+      const labels = target.content.split('\n').map((l) => /^\s*label:\s*([^;\s]+)\s*;/.exec(l)).filter(Boolean).map((m) => m[1]);
       /** 步进：把光标移到 target 行首并同步滚动（上下方向键浏览时 textarea 自己也会滚，这里只管点按钮的情况）。 */
       const stepTo = (line) => {
         const el = ref.current;
@@ -1093,14 +1122,16 @@ window.__ModuleLoader__.load({
             React.createElement('div', { style: { fontSize: 11, color: T.label2, marginTop: 1 } }, desc)))));
       // 编辑区：行号槽 + （着色层 + 透明 textarea 叠放）。textarea 关软换行（wrap=off / white-space: pre），每条逻辑行严格 1 行高，
       // 行号、着色层、当前行高亮三者与文本 1:1 对齐；三者的 scrollTop 都跟 textarea 同步。
+      // 横向溢出：white-space: pre 的长行会把 flex 子项的 min-content 撑宽，所以编辑区根、左右两栏、编辑器滚动包装层全部
+      // min-width: 0 + overflow: hidden——长行只在 textarea / 着色层内部横向滚动，绝不撑宽外层（顶栏「保存」与右侧舞台不再被顶出可视区）。
       const PAD = '10px 10px 10px 8px';
-      const editor = React.createElement('div', { style: { display: 'flex', flex: '1 1 0', minHeight: 180, marginTop: 8, minWidth: 0, gap: stageOn ? 10 : 0 } },
-        React.createElement('div', { style: { display: 'flex', flex: stageOn ? '1 1 55%' : '1 1 auto', minWidth: 0, minHeight: 0 } },
+      const editor = React.createElement('div', { style: { display: 'flex', flex: '1 1 0', minHeight: 180, marginTop: 8, minWidth: 0, overflow: 'hidden', gap: stageOn ? 10 : 0 } },
+        React.createElement('div', { style: { display: 'flex', flex: stageOn ? '1 1 55%' : '1 1 auto', minWidth: 0, minHeight: 0, overflow: 'hidden' } },
         gutter,
-        React.createElement('div', { style: { position: 'relative', flex: '1 1 0', minWidth: 0, minHeight: 0 } },
+        React.createElement('div', { style: { position: 'relative', flex: '1 1 0', minWidth: 0, minHeight: 0, overflow: 'hidden' } },
           React.createElement(HighlightLayer, { text: target.content, current: cursorLine, currentColor: `color-mix(in srgb, ${T.accent} 10%, transparent)`, layerRef }),
           React.createElement('textarea', { ref, spellCheck: false, wrap: 'off', 'aria-label': target.scene,
-            style: { ...style.textarea, position: 'absolute', inset: 0, width: '100%', height: '100%', padding: PAD, borderRadius: '0 8px 8px 0', fontFamily: MONO, fontSize: 12, lineHeight: `${LINE_HEIGHT}px`, resize: 'none', overflow: 'auto', whiteSpace: 'pre',
+            style: { ...style.textarea, position: 'absolute', inset: 0, width: '100%', height: '100%', padding: PAD, borderRadius: '0 8px 8px 0', fontFamily: MONO, fontSize: 12, lineHeight: `${LINE_HEIGHT}px`, resize: 'none', overflow: 'auto', whiteSpace: 'pre', minWidth: 0, maxWidth: '100%', boxSizing: 'border-box',
               // 文字透明：看到的是底下着色层；背景透明让当前行高亮透出来；caret 保持可见
               background: 'transparent', color: 'transparent', caretColor: T.label1, WebkitTextFillColor: 'transparent' },
             value: target.content,
@@ -1114,11 +1145,11 @@ window.__ModuleLoader__.load({
               if (layerRef.current) { layerRef.current.scrollTop = top; layerRef.current.scrollLeft = left; }
             },
             onKeyDown: (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (isDirty && !busy) onSave(false); } } }))),
-        stageOn && React.createElement('div', { style: { flex: '0 1 45%', minWidth: 180, minHeight: 0, display: 'flex', flexDirection: 'column', width: '100%', maxWidth: 420 } },
+        stageOn && React.createElement('div', { style: { flex: '0 1 45%', minWidth: 0, minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column', width: '100%', maxWidth: 'min(420px, 100%)', boxSizing: 'border-box' } },
           React.createElement(StagePanel, { t, stage, baseUrl: preview, assets, mtimes,
             onStep: (delta) => stepTo(cursorLine + delta),
             onPlay: () => (onPlayFrom ? onPlayFrom(target.scene, stage.line) : onStartPreview()),
-            tray: { tab: trayTab, setTab: setTrayTab, figureSlot, setFigureSlot: setFigureSlot, insert: insertTray },
+            tray: { tab: trayTab, setTab: setTrayTab, figureSlot, setFigureSlot: setFigureSlot, insert: insertTray, scenes: others, sceneLabel, labels },
             onChoose: (choice) => {
               // 目标是本文件内的 label:行 → 光标跳过去；是别的 .txt → 切场景（有未保存修改先确认）
               if (!choice.target) return;
@@ -1127,11 +1158,11 @@ window.__ModuleLoader__.load({
             },
             onJump: (scene) => onSwitch(scene) })));
 
-      return React.createElement('div', { style: { display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0, minWidth: 0 } },
+      return React.createElement('div', { style: { display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0, minWidth: 0, overflow: 'hidden', width: '100%', maxWidth: '100%', boxSizing: 'border-box' } },
         bar,
         React.createElement('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, flex: 'none' } },
-          // 舞台开着时背景 / 立绘 / BGM / 语音都从右下角托盘插入，顶栏只留「+ 分支」；舞台收起时全部菜单回到顶部
-          menus.filter((menu) => !stageOn || menu.choose).map((menu) => React.createElement(InsertMenu, { key: menu.key, t, label: menu.label, title: `${t.insert} · ${menu.label}`, items: menu.items, align: menu.align, disabled: busy,
+          // 舞台开着：顶部工具条整行隐藏，插入入口全在右下角托盘（背景 / 立绘 / BGM / 语音 / 分支）；舞台收起：5 个按钮全部回到顶部
+          !stageOn && menus.map((menu) => React.createElement(InsertMenu, { key: menu.key, t, label: menu.label, title: `${t.insert} · ${menu.label}`, items: menu.items, disabled: busy,
             empty: menu.choose ? t.noScenes : t.noFiles(menu.key), onPick: (item) => pick(menu, item) }))),
         target.conflict && React.createElement('div', { role: 'alert', style: { flex: 'none', margin: '8px 0 0', padding: '8px 10px', borderRadius: 10, fontSize: 12, lineHeight: 1.5, border: `1px solid ${T.danger}`, background: T.card, color: T.danger } },
           React.createElement('div', { style: { fontWeight: 600 } }, t.conflictTitle),
@@ -1210,7 +1241,7 @@ window.__ModuleLoader__.load({
         onStep && React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flex: 'none' } },
           React.createElement(IconButton, { label: t.prevLine, onClick: () => onStep(-1) }, ICONS.back),
           React.createElement(IconButton, { label: t.nextLine, onClick: () => onStep(1) }, ICONS.forward),
-          onPlay && React.createElement(Button, { title: t.playFromLine(stage.line), onClick: onPlay, style: { flex: 1 } }, ICONS.play, ' ', t.playFrom)),
+          onPlay && React.createElement(Button, { title: t.playFromLine(stage.line), onClick: onPlay, style: { flex: 1 } }, ICONS.play, ' ', t.playFromLineLabel)),
         // 状态条：当前帧生效的资源，柔和浅灰胶囊 + 槽位前缀
         React.createElement('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 4, fontSize: 11, flex: 'none' } },
           React.createElement('span', { style: { ...PILL_SOFT, color: stage.background ? T.label1 : T.label3 } }, `BG ${stage.background ? stage.background.split('/').pop() : t.noBackground}`),
@@ -1224,11 +1255,13 @@ window.__ModuleLoader__.load({
     const PILL_SOFT = { padding: '1px 8px', borderRadius: 999, background: T.row, color: T.label1, fontSize: 11, lineHeight: '16px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 180 };
 
     /**
-     * 素材速插托盘：背景 / 立绘 / 音频 三个 Tab。背景与立绘是缩略图网格（背景 16:9，立绘棋盘格），点缩略图在光标处插入对应语句；
-     * 立绘 Tab 带 左 / 中 / 右 槽位预设。音频是紧凑列表：小按钮试听、点名称插入 bgm:（或语音 -file）。
-     */
+    /**
+      * 素材速插托盘：背景 / 立绘 / BGM / 语音 / 分支 五个 Tab。背景与立绘是缩略图网格（背景 16:9，立绘棋盘格），点缩略图在光标处插入对应语句；
+      * 立绘 Tab 带 左 / 中 / 右 槽位预设。BGM / 语音是紧凑列表：小按钮试听、点名称插入 bgm:（或语音 -file）。
+      * 分支 Tab：上半列本文件已有的 label:（点它插入 jumpLabel:），下半列其他场景（点它插入 changeScene:）。
+      */
     function AssetTray({ t, assets, baseUrl, mtimes, tray }) {
-      const tabs = [['background', t.background], ['figure', t.figure], ['audio', t.audioTab]];
+      const tabs = [['background', t.background], ['figure', t.figure], ['bgm', t.bgm], ['vocal', t.vocal], ['branch', t.branch]];
       const tab = tray.tab;
       const thumb = (rel, style) => {
         const [dir, ...rest] = rel.split('/');
@@ -1243,25 +1276,38 @@ window.__ModuleLoader__.load({
           : files.map((file) => React.createElement('button', { key: file, type: 'button', title: file, onClick: () => onPick(file),
               style: { aspectRatio: aspect, padding: 0, border: `1px solid ${T.border}`, borderRadius: 6, overflow: 'hidden', cursor: 'pointer', background: dir === 'figure' ? CHECKER.backgroundColor : T.card, ...style } },
             thumb(`${dir}/${file}`))));
-      const audios = [...(assets.bgm ?? []).map((f) => ({ kind: 'bgm', file: f })), ...(assets.vocal ?? []).map((f) => ({ kind: 'vocal', file: f }))];
-      return React.createElement('div', { style: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column', gap: 6, padding: 6, borderRadius: 8, background: T.card, border: `1px solid ${T.border}`, minWidth: 0 } },
-        React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 4, flex: 'none' } },
-          tabs.map(([key, label]) => React.createElement('button', { key, type: 'button', role: 'tab', 'aria-selected': tab === key, onClick: () => tray.setTab(key),
-            style: { padding: '2px 8px', font: 'inherit', fontSize: 11, border: 'none', borderRadius: 999, cursor: 'pointer', background: tab === key ? T.row : 'transparent', color: tab === key ? T.label1 : T.label2, fontWeight: tab === key ? 600 : 400 } }, label)),
-          tab === 'figure' && React.createElement(React.Fragment, null,
-            React.createElement('span', { style: { flex: 1 } }),
-            ['left', 'center', 'right'].map((slot) => React.createElement('button', { key: slot, type: 'button', title: `${t.slot} ${slot}`, onClick: () => tray.setFigureSlot(slot),
-              style: { padding: '2px 7px', font: 'inherit', fontSize: 11, border: `1px solid ${tray.figureSlot === slot ? T.accent : T.border}`, borderRadius: 999, cursor: 'pointer', background: tray.figureSlot === slot ? T.row : 'transparent', color: tray.figureSlot === slot ? T.accent : T.label2 } }, slotName[slot])))),
-        tab === 'background' && grid(assets.background ?? [], 'background', '16 / 9', {}, (file) => tray.insert.background(file)),
-        tab === 'figure' && grid(assets.figure ?? [], 'figure', '3 / 4', { backgroundImage: CHECKER.backgroundImage, backgroundSize: '8px 8px' }, (file) => tray.insert.figure(file)),
-        tab === 'audio' && (audios.length === 0
-          ? React.createElement('div', { style: { ...style.muted, fontSize: 11, padding: 4 } }, t.noFiles('bgm'))
+      const list = (kind) => {
+        const files = assets[kind] ?? [];
+        return files.length === 0
+          ? React.createElement('div', { style: { ...style.muted, fontSize: 11, padding: 4 } }, t.noFiles(kind))
           : React.createElement('div', { style: { overflowY: 'auto', maxHeight: 150, minHeight: 48, display: 'flex', flexDirection: 'column', gap: 2 } },
-            audios.map(({ kind, file }) => React.createElement('div', { key: `${kind}/${file}`, style: { display: 'flex', alignItems: 'center', gap: 4, padding: '2px 4px', borderRadius: 6, background: T.row, minWidth: 0 } },
+            files.map((file) => React.createElement('div', { key: `${kind}/${file}`, style: { display: 'flex', alignItems: 'center', gap: 4, padding: '2px 4px', borderRadius: 6, background: T.row, minWidth: 0 } },
               React.createElement(AudioButton, { key: `${kind}/${file}:${mtimes?.[`${kind}/${file}`] ?? ''}`, url: assets[kind]?.includes(file) ? assetUrl(baseUrl, `${kind}/${file}`, mtimes?.[`${kind}/${file}`]) : null, t, compact: true }),
               React.createElement('button', { type: 'button', title: `${t.insert} · ${file}`, onClick: () => tray.insert[kind](file),
-                style: { flex: 1, minWidth: 0, textAlign: 'left', font: 'inherit', fontSize: 11, border: 'none', background: 'transparent', color: T.label1, cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', padding: 0 } },
-                React.createElement('span', { style: { color: T.label3, fontSize: 10, marginRight: 4 } }, kind), file))))));
+                style: { flex: 1, minWidth: 0, textAlign: 'left', font: 'inherit', fontSize: 11, border: 'none', background: 'transparent', color: T.label1, cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', padding: 0 } }, file))));
+      };
+      const entry = (key, title, text, onClick) => React.createElement('button', { key, type: 'button', title, onClick,
+        style: { display: 'block', width: '100%', textAlign: 'left', padding: '3px 8px', border: 'none', borderRadius: 6, background: 'transparent', color: T.label1, font: 'inherit', fontSize: 11, cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, text);
+      const branch = () => React.createElement('div', { style: { overflowY: 'auto', maxHeight: 150, minHeight: 48, display: 'flex', flexDirection: 'column', gap: 2 } },
+        React.createElement('div', { style: { ...style.label, padding: '2px 8px 0' } }, t.branchLabels),
+        (tray.labels ?? []).length === 0
+          ? React.createElement('div', { style: { ...style.muted, fontSize: 11, padding: '2px 8px' } }, t.noLabels)
+          : tray.labels.map((label) => entry(`l:${label}`, t.jumpTo(label), `↳ ${label}`, () => tray.insert.label(label))),
+        React.createElement('div', { style: { ...style.label, padding: '6px 8px 0' } }, t.branchScenes),
+        (tray.scenes ?? []).length === 0
+          ? React.createElement('div', { style: { ...style.muted, fontSize: 11, padding: '2px 8px' } }, t.noScenes)
+          : tray.scenes.map((scene) => entry(`s:${scene}`, t.jumpTo(scene), `→ ${tray.sceneLabel(scene)} · ${scene}`, () => tray.insert.scene(scene))));
+      return React.createElement('div', { style: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column', gap: 6, padding: 6, borderRadius: 8, background: T.card, border: `1px solid ${T.border}`, minWidth: 0, overflow: 'hidden' } },
+        React.createElement('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4, flex: 'none' } },
+          tabs.map(([key, label]) => React.createElement('button', { key, type: 'button', role: 'tab', 'aria-selected': tab === key, onClick: () => tray.setTab(key),
+            style: { padding: '2px 8px', font: 'inherit', fontSize: 11, border: 'none', borderRadius: 999, cursor: 'pointer', background: tab === key ? T.row : 'transparent', color: tab === key ? T.label1 : T.label2, fontWeight: tab === key ? 600 : 400 } }, label)),
+          tab === 'figure' && ['left', 'center', 'right'].map((slot) => React.createElement('button', { key: slot, type: 'button', title: `${t.slot} ${slot}`, onClick: () => tray.setFigureSlot(slot),
+            style: { padding: '2px 7px', font: 'inherit', fontSize: 11, border: `1px solid ${tray.figureSlot === slot ? T.accent : T.border}`, borderRadius: 999, cursor: 'pointer', background: tray.figureSlot === slot ? T.row : 'transparent', color: tray.figureSlot === slot ? T.accent : T.label2 } }, slotName[slot]))),
+        tab === 'background' && grid(assets.background ?? [], 'background', '16 / 9', {}, (file) => tray.insert.background(file)),
+        tab === 'figure' && grid(assets.figure ?? [], 'figure', '3 / 4', { backgroundImage: CHECKER.backgroundImage, backgroundSize: '8px 8px' }, (file) => tray.insert.figure(file)),
+        tab === 'bgm' && list('bgm'),
+        tab === 'vocal' && list('vocal'),
+        tab === 'branch' && branch());
     }
 
     function Panel({ sessionId, files, locale, commands, fileUpload, sidebarRight, useTabInfo }) {
@@ -1384,14 +1430,14 @@ window.__ModuleLoader__.load({
 
         /** 预览动作：命令返回时 Host 已重写状态文件，立刻重读——不等 watch 流，顶栏按钮才会同步切到「运行中」。
          *  start+scene：钉住开场场景（预览服务对 start.txt 的请求改回 changeScene），用于预览页还没打开时；jump：预览页已连上编辑器同步，
-         *  直接推 preview.command.sync-scene，不重载画面、不改磁盘。面板只在需要重载时递增 frameKey。 */
-        const runPreview = (action, scene, { reload = true } = {}) => guarded(async () => {
-          await bridge.run({ a: 'preview', dir, action, ...(scene ? { scene } : {}) });
+         *  直接推 preview.command.sync-scene，不重载画面、不改磁盘；line（1-based）透传成 sentenceId，直接停在那一行。面板只在需要重载时递增 frameKey。 */
+        const runPreview = (action, scene, { reload = true, line = null } = {}) => guarded(async () => {
+          await bridge.run({ a: 'preview', dir, action, ...(scene ? { scene } : {}), ...(line ? { line } : {}) });
           if (reload) setFrameKey((k) => k + 1);
           await load(true);
         });
-        /** 从此幕试玩：预览页已连上 → jump（画面不动，从该场景第 1 行开始；行级 sentenceId 需要 Host 侧命令透传，本轮不改 Host）；没连上 → 钉住开场并重载画面。 */
-        const playFrom = (scene) => (s.previewSync ? runPreview('jump', scene, { reload: false }) : runPreview('start', scene));
+        /** 从此幕试玩：预览页已连上 → jump（画面不动，line 给出时连 sentenceId 一起推）；没连上 → 钉住开场并重载画面。 */
+        const playFrom = (scene, line = null) => (s.previewSync ? runPreview('jump', scene, { reload: false, line }) : runPreview('start', scene));
         /** 打开脚本编辑：已有文件读原文，没有的用模板；chapterId 记住“这个场景还没登记到大纲”。 */
         const openScript = (scene, { jumpLine, chapterId, title } = {}) => guarded(async () => {
           let text = t.template(title ?? scene);
