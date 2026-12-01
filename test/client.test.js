@@ -150,8 +150,34 @@ function renderLoaded(status, overrides) {
   }));
 }
 
-test('static review guards: theme tokens exist, two-column grid only in the wide branch, write channel shapes', () => {
-  const src = readFileSync(SOURCE, 'utf8');
+test('subscribeChanges stops the follower through a bound dispose and survives a late or failing stream', async () => {
+  const mod = loadClientSpec().factory(requireReact);
+  // workspaceFiles.changes 返回的 Follower 的真实形状：只有 dispose()（依赖 this），没有 unsubscribe
+  const makeFollower = () => ({
+    disposed: 0,
+    dispose() { if (this === undefined || this.disposed === undefined) throw new TypeError("Cannot read properties of undefined (reading 'disposed')"); this.disposed += 1; },
+    async *[Symbol.asyncIterator]() { yield { kind: 'ready' }; yield { kind: 'change' }; await new Promise(() => {}); },
+  });
+  const follower = makeFollower();
+  const seen = [];
+  const stop = mod.subscribeChanges({ changes: async () => follower }, 's', () => seen.push('change'));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(seen, ['change'], 'change frames reach the callback');
+  assert.doesNotThrow(() => stop(), 'cleanup must call dispose on the follower, never unbound');
+  assert.ok(follower.disposed >= 1, 'the follower was disposed');
+  // 卸载发生在流就绪之前：晚到的 follower 也要被 dispose，不能泄漏
+  const late = makeFollower();
+  let resolveChanges;
+  const stopLate = mod.subscribeChanges({ changes: () => new Promise((resolve) => { resolveChanges = resolve; }) }, 's', () => {});
+  stopLate();
+  resolveChanges(late);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(late.disposed, 1);
+  // 流本身不可用：吞掉，面板退回手动刷新
+  assert.doesNotThrow(() => mod.subscribeChanges({ changes: async () => { throw new Error('no watch'); } }, 's', () => {})());
+});
+
+test('static review guards: theme tokens exist, two-column grid only in the wide branch, write channel shapes', () => {  const src = readFileSync(SOURCE, 'utf8');
   // 只用宿主 design-platform.css / Theme inspect 里真实存在的 token（已逐一核实），不再有 danger/warning/accent 等不存在的名字
   const used = [...new Set([...src.matchAll(/var\((--dsw-alias-[a-z0-9-]+)\)/g)].map((m) => m[1]))];
   for (const token of used) assert.ok(/--dsw-alias-(state-error-primary|state-warn-label|state-warn-primary|button-primary-fill|button-primary-hover|label-on-color|label-primary|bg-layer-1|border-l2|label-secondary|label-tertiary|interactive-bg-hover)$/.test(token), `unexpected token ${token}`);
