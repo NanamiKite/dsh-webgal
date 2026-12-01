@@ -232,16 +232,16 @@ test('the outline editor renders every story field on two-row character cards an
   assert.match(script, /<a href="http:\/\/127\.0\.0\.1:7904\/" target="_blank"[^>]*>.*?预览<\/a>/, 'a running preview is one click away from the editor');
   // 全高度布局：主区不滚，编辑器吃掉剩余高度
   assert.match(script, /display:flex;flex-direction:column;flex:1 1 auto;min-width:0;min-height:0;overflow:hidden/, 'script view: the main area does not scroll');
-  assert.match(script, /flex:1 1 0;min-height:180px;margin-top:8px;min-width:0;overflow:hidden;gap:0"><div style="display:flex;flex:1 1 auto;min-width:0;min-height:0;overflow:hidden"><div aria-hidden="true"/, 'the editor row takes the remaining height, gutter on the left (narrow container: stage hidden; every level clips)');
+  assert.match(script, /flex-direction:column;flex:1 1 0;min-height:180px;margin-top:8px;min-width:0;overflow:hidden;gap:8px"><div style="display:flex;flex:1 1 auto;min-width:0;min-height:180px;overflow:hidden"><div aria-hidden="true"/, 'narrow container: stacked layout, stage hidden, editor takes full width with the gutter on the left; every level clips');
   assert.match(script, /title="显示舞台"/, 'the stage toggle sits in the bar and offers to show it when the panel is narrow');
   // 编辑区：关软换行，每条逻辑行 1 行高；透明 textarea 叠在同字体 / 同内边距 / 同行高的着色层上
   assert.match(script, /<textarea[^>]*wrap="off"[^>]*white-space:pre/, 'soft wrap is off so gutter numbers stay 1:1 with logical lines');
-  assert.match(script, /<pre aria-hidden="true" style="[^"]*padding:10px 10px 10px 8px;[^"]*font-size:12px;line-height:20px;white-space:pre/, 'the highlight layer shares font, size, line height and padding with the textarea');
-  assert.match(script, /<textarea[^>]*padding:10px 10px 10px 8px;[^"]*font-size:12px;line-height:20px/, 'textarea padding/line-height match the layer');
+  assert.match(script, /<pre aria-hidden="true" style="[^"]*padding:10px 16px 10px 8px;[^"]*font-size:12px;line-height:20px;white-space:pre/, 'the highlight layer shares font, size, line height and padding with the textarea');
+  assert.match(script, /<textarea[^>]*padding:10px 16px 10px 8px;[^"]*font-size:12px;line-height:20px/, 'textarea padding/line-height match the layer');
   assert.match(script, /<textarea[^>]*style="[^"]*background:transparent;color:transparent;[^"]*"/, 'textarea text is transparent (the layer shows through)');
   assert.match(script, /<textarea[^>]*style="[^"]*caret-color:var\(--dsw-alias-label-primary[^"]*"/, 'caret stays visible');
   // 语法着色：说话人琥珀加粗（本用例的 WebGAL:Hi 是对话）；注释斜体见舞台用例
-  assert.match(script, /<span style="color:var\(--dsw-alias-state-warn-primary[^"]*\);font-weight:600">WebGAL<\/span>/, 'a speaker prefix is amber + bold');
+  assert.match(script, /<span data-tok="speaker" style="color:#0F766E;font-weight:700">WebGAL<\/span>/, 'a speaker prefix is teal + bold');
   assert.match(script, /<div data-line="1" style="[^"]*background:color-mix\(in srgb, var\(--dsw-alias-brand-primary[^"]*\) 10%, transparent\)[^"]*">/, 'the current line has a soft accent bar in the layer');
   assert.match(script, /<div style="[^"]*color:var\(--dsw-alias-brand-primary[^"]*\);font-weight:700;[^"]*">1<\/div>/, 'the gutter emphasises the current line number');
   assert.doesNotMatch(script, /Agent 改了这个文件/, 'no conflict banner without a conflict');
@@ -320,7 +320,7 @@ test('the script editor shows a cursor-following stage beside the editor when th
   ].join('\n');
   // Panel 的 hook 顺序：0 state, 1 updating, 2 view, 3 target, 4 outlineKey, 5 notice, 6 busy, 7 frameKey, 8 width,
   // 9 highlight, 10 outlineSeed, 11 lightbox；ScriptEditor 接着：12 showDiag, 13 helpOpen, 14 cursorLine, 15 trayTab, 16 figureSlot, 17 stageManual
-  const render = (content, line) => renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 800, 12: true, 13: false, 14: line, 15: 'background', 16: 'left', 17: null });
+  const render = (content, line) => renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 1000, 12: true, 13: false, 14: line, 15: 'background', 16: 'left', 17: null });
   // 第 5 行：对话行。背景 + 左右立绘 + BGM + 对话框；img 以固定槽位 key（换图只换 src，不卸载重挂）
   const dialogue = render(content, 5);
   assert.match(dialogue, /aria-label="第 6 行的舞台"/, 'the stage names the line it renders');
@@ -334,12 +334,13 @@ test('the script editor shows a cursor-following stage beside the editor when th
   assert.match(dialogue, /<span style="[^"]*background:rgba\(15, 23, 42, 0\.72\)[^"]*" title="bgm\/after_school\.wav">♪ after_school\.wav<\/span>/, 'bgm marker is a dark pill');
   // 状态条：浅灰圆角胶囊 + 槽位前缀，无硬边框
   assert.match(dialogue, /background:var\(--dsw-alias-bg-layer-2[^"]*\)[^"]*">BG night_sky\.jpg<\/span>/, 'status bar: BG prefix');
-  // 着色：指令关键字主色加粗、flag 青灰、分号弱化、注释灰斜体
-  assert.match(dialogue, /<span style="color:var\(--dsw-alias-brand-primary[^"]*\);font-weight:600">changeBg<\/span><span style="color:var\(--dsw-alias-brand-primary[^"]*\);font-weight:600">:<\/span>/, 'command keyword is accent + bold');
-  assert.match(dialogue, /<span style="color:var\(--dsw-alias-label-secondary[^"]*\)"> -next<\/span>/, 'flags are muted blue-grey');
-  assert.match(dialogue, /<span style="color:var\(--dsw-alias-label-tertiary[^"]*\)">;<\/span>/, 'the semicolon is de-emphasised');
-  assert.match(dialogue, /<span style="color:var\(--dsw-alias-label-tertiary[^"]*\);font-style:italic">; 注释<\/span>/, 'comment lines are grey italics');
-  assert.match(dialogue, /<span style="color:var\(--dsw-alias-state-warn-primary[^"]*\);font-weight:600">祥子<\/span><span style="color:var\(--dsw-alias-state-warn-primary[^"]*\);font-weight:600">:<\/span>/, 'a named speaker is amber + bold');
+  // Token 级着色：指令深蓝加粗、目标（文件名 / label / choose 的 :target）紫罗兰、flag 青蓝、说话人深青绿加粗、结构符与注释浅灰
+  assert.match(dialogue, /<span data-tok="command" style="color:#2563EB;font-weight:700">changeBg<\/span><span data-tok="structure" style="color:#94A3B8">:<\/span><span data-tok="target" style="color:#7C3AED">night_sky\.jpg<\/span>/, 'command / colon / asset name');
+  assert.match(dialogue, /<span data-tok="flag" style="color:#0284C7"> -next<\/span><span data-tok="structure" style="color:#94A3B8">;<\/span>/, 'flags cyan, semicolon grey');
+  assert.match(dialogue, /<span data-tok="target" style="color:#7C3AED">soyo\.png<\/span><span data-tok="flag" style="color:#0284C7"> -left -id=soyo<\/span>/, '-id=… is a flag, the file name is a target');
+  assert.match(dialogue, /<span data-tok="comment" style="color:#94A3B8;font-style:italic">; 注释<\/span>/, 'comment lines are grey italics');
+  assert.match(dialogue, /<span data-tok="speaker" style="color:#0F766E;font-weight:700">祥子<\/span><span data-tok="structure" style="color:#94A3B8">:<\/span>今天天气真好。/, 'a named speaker is teal + bold; its colon is grey');
+  assert.match(dialogue, /data-tok="command" style="color:#2563EB;font-weight:700">choose<\/span><span data-tok="structure" style="color:#94A3B8">:<\/span>去天台<span data-tok="structure" style="color:#94A3B8">:<\/span><span data-tok="target" style="color:#7C3AED">label_a<\/span><span data-tok="structure" style="color:#94A3B8">\|<\/span>留在教室<span data-tok="structure" style="color:#94A3B8">:<\/span><span data-tok="target" style="color:#7C3AED">chapter2\.txt<\/span>/, 'choose: option text plain (no span), | and : grey, each :target violet');
   assert.match(dialogue, /title="figure\/soyo\.png"[^>]*>左 soyo\.png<\/span>/, 'status bar: 左 slot prefix');
   assert.match(dialogue, /<span style="[^"]*"[^>]*>右 anon\.png<\/span>/, 'status bar: 右 slot prefix');
   assert.match(dialogue, /<span style="[^"]*">BGM after_school\.wav<\/span>/, 'status bar: BGM prefix');
@@ -357,7 +358,7 @@ test('the script editor shows a cursor-following stage beside the editor when th
   // 舞台开着：顶部插入条整行隐藏（连 + 分支 也不留），全在托盘
   for (const label of ['背景', '立绘', 'BGM', '语音', '分支']) assert.doesNotMatch(dialogue, new RegExp(`title="插入 · ${label}"`), `no top-bar + ${label} while the stage is on`);
   // 分支 Tab：本文件 label 列表 + 其他场景列表
-  const branchTab = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 800, 12: true, 13: false, 14: 5, 15: 'branch', 16: 'left', 17: null });
+  const branchTab = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 1000, 12: true, 13: false, 14: 5, 15: 'branch', 16: 'left', 17: null });
   assert.match(branchTab, /本文件的 label[\s\S]*?<button type="button" title="跳到 label_a"[^>]*>↳ label_a<\/button>/, 'labels in this file insert jumpLabel:');
   assert.match(branchTab, /其他场景[\s\S]*?<button type="button" title="跳到 start\.txt"[^>]*>→ start · start\.txt<\/button>/, 'other scenes insert changeScene:');
   // 第 6 行：choose → 选项按钮；目标是本文件 label → 点它跳行，目标是别的 .txt → 切场景
@@ -377,14 +378,14 @@ test('the script editor shows a cursor-following stage beside the editor when th
   assert.match(missing, /缺图 figure\/missing\.png/, 'a lightweight placeholder names the missing file');
   assert.doesNotMatch(missing, /src="[^"]*soyo\.png"/, 'the left slot was replaced by the missing figure');
   // 立绘 Tab：棋盘格缩略图 + 左 / 中 / 右 槽位预设开关；音频 Tab：紧凑列表带试听钮
-  const figuresTab = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 800, 12: true, 13: false, 14: 5, 15: 'figure', 16: 'right', 17: null });
+  const figuresTab = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 1000, 12: true, 13: false, 14: 5, 15: 'figure', 16: 'right', 17: null });
   assert.match(figuresTab, /role="tab" aria-selected="true"[^>]*>立绘<\/button>/);
   assert.match(figuresTab, /title="槽位 right"[^>]*style="[^"]*border:1px solid var\(--dsw-alias-brand-primary[^"]*\)[^"]*color:var\(--dsw-alias-brand-primary[^"]*\)[^"]*">右<\/button>/, 'the chosen slot is highlighted');
   assert.match(figuresTab, /<button type="button" title="soyo\.png"[^>]*style="[^"]*aspect-ratio:3 ?\/ ?4[^"]*conic-gradient[^"]*"><img src="http:\/\/127\.0\.0\.1:7904\/game\/figure\/soyo\.png"/, 'figure thumbnails are 3:4 on a checkerboard');
-  const bgmTab = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 800, 12: true, 13: false, 14: 5, 15: 'bgm', 16: 'left', 17: null });
+  const bgmTab = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 1000, 12: true, 13: false, 14: 5, 15: 'bgm', 16: 'left', 17: null });
   assert.match(bgmTab, /title="插入 · after_school\.wav"[^>]*>after_school\.wav<\/button>/, 'bgm rows: file name inserts on click');
   assert.match(bgmTab, /title="试听"[^>]*>/, 'bgm rows carry a compact preview button');
-  const vocalTab = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 800, 12: true, 13: false, 14: 5, 15: 'vocal', 16: 'left', 17: null });
+  const vocalTab = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 1000, 12: true, 13: false, 14: 5, 15: 'vocal', 16: 'left', 17: null });
   assert.match(vocalTab, /role="tab" aria-selected="true"[^>]*>语音<\/button>/, '语音 is its own tab, not hidden inside audio');
   // 窄容器：舞台自动收起，编辑器满宽；顶部工具条恢复完整 5 个插入按钮（浮层左对齐），顶栏提供显示
   const narrow = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 500, 12: true, 13: false, 14: 0, 15: 'background', 16: 'left', 17: null });
@@ -393,15 +394,43 @@ test('the script editor shows a cursor-following stage beside the editor when th
   for (const label of ['背景', '立绘', 'BGM', '语音', '分支']) assert.match(narrow, new RegExp(`title="插入 · ${label}"`), `top-bar + ${label} is back when the stage is hidden`);
   assert.match(src, /position: 'absolute', top: '100%', left: 0, right: 'auto', zIndex: 3/, 'insert popovers are left-aligned and never spill to the left');
   // 横向溢出防护：编辑区根、左右两栏、编辑器包装层都 min-width:0 + overflow:hidden；右栏 max-width 不超过 100%
-  assert.match(src, /minHeight: 180, marginTop: 8, minWidth: 0, overflow: 'hidden', gap: stageOn \? 10 : 0 \}/, 'editor root clips');
-  assert.match(src, /flex: stageOn \? '1 1 55%' : '1 1 auto', minWidth: 0, minHeight: 0, overflow: 'hidden' \}/, 'left column clips');
+  assert.match(src, /minHeight: 180, marginTop: 8, minWidth: 0, overflow: 'hidden', gap: 10 \}/, 'wide editor root clips');
+  assert.match(src, /flex: '1 1 55%', minWidth: 0, minHeight: 0, overflow: 'hidden' \}/, 'wide left column clips');
+  assert.match(src, /display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 180, overflow: 'hidden' \} \},\s*gutter,/, 'editor body wrapper clips');
   assert.match(src, /position: 'relative', flex: '1 1 0', minWidth: 0, minHeight: 0, overflow: 'hidden' \}/, 'editor scroll wrapper clips');
   assert.match(src, /maxWidth: 'min\(420px, 100%\)', boxSizing: 'border-box'/, 'right column never exceeds its container');
   assert.match(src, /whiteSpace: 'pre', minWidth: 0, maxWidth: '100%', boxSizing: 'border-box',/, 'textarea itself is capped at 100%');
-  // 手动开启优先于宽度
-  const forced = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 500, 12: true, 13: false, 14: 0, 15: 'background', 16: 'left', 17: true });
-  assert.match(forced, /aria-label="第 1 行的舞台"/, 'manual toggle wins over the width heuristic');
-  assert.match(forced, /title="收起舞台"/);
+  assert.match(src, /const EDITOR_PAD = '10px 16px 10px 8px';/, 'editor keeps a 16px right padding so long lines never touch the border');
+  // 窄栏（< 960，常规侧栏）：上下结构——舞台在编辑器上方（限高 220、居中 16:9、紧凑步进条），编辑器 100% 宽，顶部 5 个按钮在，无托盘
+  const stacked = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 500, 12: true, 13: false, 14: 5, 15: 'background', 16: 'left', 17: true });
+  assert.match(stacked, /flex-direction:column;flex:1 1 0;min-height:180px;margin-top:8px;min-width:0;overflow:hidden;gap:8px"><div style="display:flex;flex-direction:column;gap:6px;flex:none;min-width:0;overflow:hidden"><div role="img" aria-label="第 6 行的舞台" style="position:relative;height:220px;aspect-ratio:16 ?\/ ?9;max-width:100%;margin:0 auto/, 'stacked: stage above the editor, capped at 220px, centred');
+  assert.match(stacked, /title="上一行"/);
+  assert.match(stacked, /title="从第 6 行开始试玩"[^>]*>.*?从此行试玩/, 'stacked: compact step bar under the frame');
+  assert.doesNotMatch(stacked, /role="tab"/, 'no asset tray in the stacked layout');
+  assert.doesNotMatch(stacked, /">BG night_sky\.jpg<\/span>/, 'no status bar in the stacked layout');
+  for (const label of ['背景', '立绘', 'BGM', '语音', '分支']) assert.match(stacked, new RegExp(`title="插入 · ${label}"`), `stacked: top-bar + ${label} is present`);
+  assert.match(stacked, /title="收起舞台"/, 'manual toggle wins over the width heuristic');
+  // 宽栏（>= 960）舞台开着：顶部插入条隐藏，托盘在
+  for (const label of ['背景', '立绘', 'BGM', '语音', '分支']) assert.doesNotMatch(dialogue, new RegExp(`title="插入 · ${label}"`), `wide + stage on: no top-bar + ${label}`);
+  assert.match(dialogue, /role="tab"/, 'wide + stage on: the tray is present');
+});
+
+test('tokenizeLine splits a line into semantic tokens that concatenate back to the exact source', () => {
+  const { tokenizeLine } = loadClientSpec().factory(requireReact);
+  const k = (line) => tokenizeLine(line).map((t) => `${t.kind}:${t.text}`);
+  // 每种片段拼回去逐字等于原行——等宽字体下光标与着色层严格重合的前提
+  for (const line of ['changeBg:sunset_sky.jpg -next;', '爱音:今天也要加油哦 -notend;', ':只是旁白;', 'choose:去天台:chapter2_soyo.txt|留在教室:label_a;', 'label:home;', 'changeScene:chapter2_anon.txt;', '; 注释行', '', '   ', 'bgm:none -volume=40 -fade=1000;']) {
+    assert.equal(tokenizeLine(line).map((t) => t.text).join(''), line, JSON.stringify(line));
+  }
+  assert.deepEqual(k('changeBg:sunset_sky.jpg -next;'), ['command:changeBg', 'structure::', 'target:sunset_sky.jpg', 'flag: -next', 'structure:;']);
+  assert.deepEqual(k('changeFigure:anon.png -left -id=anon;'), ['command:changeFigure', 'structure::', 'target:anon.png', 'flag: -left -id=anon', 'structure:;'], '-id=… is a flag, the file name is a target');
+  assert.deepEqual(k('爱音:今天也要加油哦 -notend;'), ['speaker:爱音', 'structure::', 'text:今天也要加油哦', 'flag: -notend', 'structure:;'], 'a named speaker; body text plain');
+  assert.deepEqual(k(':只是旁白;'), ['structure::', 'text:只是旁白', 'structure:;'], 'a narration colon is structure, not speaker');
+  assert.deepEqual(k('choose:去天台:chapter2_soyo.txt|留在教室:label_a;'), ['command:choose', 'structure::', 'text:去天台', 'structure::', 'target:chapter2_soyo.txt', 'structure:|', 'text:留在教室', 'structure::', 'target:label_a', 'structure:;'], 'choose: each :target violet, option text plain, | grey');
+  assert.deepEqual(k('label:home;'), ['command:label', 'structure::', 'target:home', 'structure:;'], 'a label name is a target');
+  assert.deepEqual(k('; 注释行'), ['comment:; 注释行']);
+  assert.deepEqual(k('  爱音:你好;'), ['text:  ', 'speaker:爱音', 'structure::', 'text:你好', 'structure:;'], 'leading whitespace stays plain');
+  assert.deepEqual(k('WebGAL:Hello|World;'), ['speaker:WebGAL', 'structure::', 'text:Hello|World', 'structure:;'], '| inside a dialogue body is text, not a separator');
 });
 
 test('the browser-side deriveStageState agrees with src/stage.js', async () => {
@@ -458,7 +487,8 @@ test('static review guards: theme tokens exist, one grid only in the wide branch
   assert.ok(used.length >= 10);
   for (const token of used) assert.ok(/--dsw-alias-(state-error-primary|state-success-primary|state-warn-primary|button-primary-hover|label-on-color|label-primary|label-secondary|label-tertiary|bg-layer-1|bg-layer-2|border-l2|brand-primary|interactive-bg-hover)$/.test(token), `unexpected token ${token}`);
   assert.ok(!/--dsw-alias-color-/.test(src), 'no made-up --dsw-alias-color-* names');
-  assert.ok(!/#[0-9a-fA-F]{3,8}\)/.test(src.replace(/var\([^)]*\)/g, '')), 'every hex lives in a var() fallback; no hard-coded colors outside the palette');
+  // 语法着色的六个语义色是设计稿字面值（用户指定、白底对比度已核），不走主题 token；其余 hex 必须在 var() fallback 里
+  assert.ok(!/#[0-9a-fA-F]{3,8}\)/.test(src.replace(/var\([^)]*\)/g, '').replace(/tok(Command|Target|Flag|Speaker|Struct): '#[0-9A-F]{6}',/g, '')), 'every hex outside the syntax palette lives in a var() fallback');
   // 画布 / 卡片：输入框和次级按钮用卡片底色 + border-l2
   assert.match(src, /field: \{.*background: T\.card/);
   assert.match(src, /textarea: \{.*background: T\.card/);
