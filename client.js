@@ -4,7 +4,7 @@
  * 协议：window.__ModuleLoader__.load({ id: <裸包名>, factory(require) => module.exports })，
  * id 必须等于 Loader 行的包名。factory 的 require 由模块表注入，这里只用 react。
  *
- * 职责：右侧边栏「WebGAL 工程」页签。读：宿主 remote.workspaceFiles 读 Host 写在工程根目录的
+ * 职责：右侧边栏「WebGAL」页签。读：宿主 remote.workspaceFiles 读 Host 写在工程根目录的
  * .webgal-status.json（src/status.js）与 game/scene/*.txt 原文；写：一条 /webgal 命令
  * （commands.js），经 remote.commands.execute 直达 Host，不经过模型。面板与 Agent 工具走同一个
  * Host 函数，所以面板保存的脚本与 Agent 写的受同一套 lint 校验。
@@ -14,7 +14,10 @@
  * 横屏：WebGAL 是 16:9。游戏帧始终按 16:9 等比放进可用宽度（不拉伸）；窄栏里用「弹出横屏窗口」
  * 把整个页签浮动成一个横向面板（宿主 sidebarRight.float），容器宽 ≥ 960px 时自动切成左右两栏。
  *
- * 主题：只用宿主 design-platform.css 里实际存在的 --dsw-alias-* token。
+ * 视觉：画布极浅灰、区块纯白圆角卡片；颜色全部走宿主 --dsw-alias-* token（Theme inspect 可查，
+ * 深浅色自动切换），var() 的 fallback 是浅色主题下的设计稿值。只用四种语义色：
+ * 主色 = 可点击（脚本文件名、分支标签、主保存按钮）；成功 = 预览在跑 / lint 0 错误；
+ * 警告 = 占位标签 / 警告数；危险 = 错误数 / 删除图标 hover。
  */
 window.__ModuleLoader__.load({
   id: '@local/dsh-webgal',
@@ -31,63 +34,72 @@ window.__ModuleLoader__.load({
     const WIDE_WIDTH = 960;
     const ASSET_KINDS = ['background', 'figure', 'bgm', 'vocal'];
     const ACCEPT = { background: '.png,.jpg,.jpeg,.webp', figure: '.png,.jpg,.jpeg,.webp', bgm: '.mp3,.ogg,.wav', vocal: '.mp3,.ogg,.wav' };
+    const FIGURE_LIST_ID = 'webgal-figures';
 
     const STRINGS = {
       zh: {
-        tabTitle: 'WebGAL 工程', guideTitle: 'WebGAL 工程', guideDescription: '剧本大纲、脚本编辑、素材拖放与本地预览',
-        loading: '正在读取工程状态…', updating: '更新中…', busy: '处理中…',
+        tabTitle: 'WebGAL', guideTitle: 'WebGAL 工程', guideDescription: '剧本大纲、脚本编辑、素材拖放与本地预览',
+        loading: '正在读取工程状态…', updating: '更新中…', busy: '处理中…', refresh: '刷新',
         noProject: '当前会话的工作区内还没有 WebGAL 工程。可以直接在这里创建一个：',
         createDir: '工程目录（相对工作区）', createTitle: '游戏标题', create: '创建工程',
         readFailed: '读取工程状态失败：', noChannel: '面板缺少写入通道：需要 DSH 的 commands 与 fileUpload 服务。',
-        noOutline: '还没有大纲。点「编辑大纲」添加人物和章节。',
-        characters: '人物', chapters: '章节', assets: '资源', scenes: '场景', diagnostics: '诊断',
-        needsFix: '个错误需要修复', clean: '检查通过，没有问题。',
-        noPreview: '预览尚未启动。', startPreview: '启动预览', stopPreview: '停止预览', restartPreview: '重启预览', reloadFrame: '重新加载游戏画面',
+        noOutline: '还没有大纲。切到「大纲」页签添加人物和章节。',
+        overviewTab: '总览', outlineTab: '大纲',
+        characters: '人物', chapters: '章节', otherScenes: '其他场景', assets: '资源', diagnostics: '诊断',
+        errors: '个错误', warnings: '个警告',
+        startPreview: '启动预览', stopPreview: '停止预览', restartPreview: '重启预览服务', reloadFrame: '重新加载游戏画面',
         openPreview: '在浏览器打开', popOut: '弹出横屏窗口', dockBack: '停靠回侧栏',
         narrowHint: '游戏是 16:9 横屏；侧栏太窄时点「弹出横屏窗口」，或用页签条上的全屏按钮。',
-        error: '错误', warning: '警告', errors: '个错误', warnings: '个警告',
+        error: '错误', warning: '警告',
         more: (n) => `还有 ${n} 条，完整列表见 Agent 输出。`,
         branch: '分支', unwritten: '未写', lastUpdated: '最后更新',
         editOutline: '编辑大纲', back: '返回',
-        noticeOk: '已完成', noticeFail: '操作失败：', dismiss: '关闭',
+        noticeFail: '操作失败：', dismiss: '关闭',
         storyTitle: '标题', premise: '故事前提', notes: '设定笔记',
-        id: 'id', name: '名字', role: '定位', figure: '立绘', title: '标题', summary: '梗概', sceneFile: '场景文件',
+        id: 'id', name: '名字', role: '定位', figure: '立绘', figureHint: 'figure/ 下的文件，可留空或手填', title: '标题', summary: '简介', sceneFile: '场景文件',
         addCharacter: '添加人物', addChapter: '添加章节', remove: '删除', addBranch: '添加分支', target: '去向',
         save: '保存', cancel: '取消', unsaved: '有未保存的修改',
         deleteChapter: '删除章节',
         scriptEditor: '脚本编辑', saveHint: 'Ctrl+S 保存；每条语句以分号结尾，资源写 game/ 下的相对路径。',
         template: (name) => `; ${name}\n; 每条语句以分号结尾；资源放在 game/background、game/figure、game/bgm、game/vocal。\n`,
-        dropHint: '拖到这里，或点击选择文件', dropActive: '松开即导入', replaceHint: '拖到这里替换', placeholder: '占位', uploaded: '上传',
+        dropHint: '拖到这里，或点击选择文件', dropActive: '松开即导入', replaceHint: '拖到这里替换', replace: '替换', deleteAsset: '删除',
+        deleteAsk: (rel) => `删除 game/${rel}？引用它的脚本会报错。`,
+        placeholder: '占位', uploaded: '上传', addFile: '添加文件',
+        play: '试听', pause: '暂停', needPreview: '启动预览后可用',
         overwriteAsk: (name) => `${name} 已存在，覆盖它？`,
         conflictTitle: 'Agent 改了这个文件', conflictBody: '你的修改还在编辑区。重新加载会丢弃它们；仍然覆盖会丢掉 Agent 的改动。',
         reloadDiscard: '重新加载（丢弃我的修改）', overwriteAnyway: '仍然覆盖',
         openScene: (name) => `打开脚本 ${name}`,
       },
       en: {
-        tabTitle: 'WebGAL project', guideTitle: 'WebGAL project', guideDescription: 'Story outline, script editing, drag-and-drop assets and local preview',
-        loading: 'Reading project status…', updating: 'Updating…', busy: 'Working…',
+        tabTitle: 'WebGAL', guideTitle: 'WebGAL project', guideDescription: 'Story outline, script editing, drag-and-drop assets and local preview',
+        loading: 'Reading project status…', updating: 'Updating…', busy: 'Working…', refresh: 'Refresh',
         noProject: 'No WebGAL project in this session\'s workspace yet. Create one right here:',
         createDir: 'Project directory (relative to the workspace)', createTitle: 'Game title', create: 'Create project',
         readFailed: 'Failed to read project status: ', noChannel: 'The panel has no write channel: the DSH commands and fileUpload services are required.',
-        noOutline: 'No outline yet. Click "Edit outline" to add characters and chapters.',
-        characters: 'Characters', chapters: 'Chapters', assets: 'Assets', scenes: 'scenes', diagnostics: 'Diagnostics',
-        needsFix: 'errors need fixing', clean: 'All checks passed.',
-        noPreview: 'Preview is not running.', startPreview: 'Start preview', stopPreview: 'Stop preview', restartPreview: 'Restart preview', reloadFrame: 'Reload game frame',
+        noOutline: 'No outline yet. Open the "Outline" tab to add characters and chapters.',
+        overviewTab: 'Overview', outlineTab: 'Outline',
+        characters: 'Characters', chapters: 'Chapters', otherScenes: 'Other scenes', assets: 'Assets', diagnostics: 'Diagnostics',
+        errors: 'errors', warnings: 'warnings',
+        startPreview: 'Start preview', stopPreview: 'Stop preview', restartPreview: 'Restart preview server', reloadFrame: 'Reload game frame',
         openPreview: 'Open in browser', popOut: 'Pop out landscape', dockBack: 'Dock back to sidebar',
         narrowHint: 'The game is 16:9. In a narrow sidebar use "Pop out landscape" or the fullscreen button in the tab strip.',
-        error: 'error', warning: 'warning', errors: 'errors', warnings: 'warnings',
+        error: 'error', warning: 'warning',
         more: (n) => `${n} more; see the agent output for the full list.`,
-        branch: 'branches', unwritten: 'unwritten', lastUpdated: 'Updated',
+        branch: 'Branch', unwritten: 'unwritten', lastUpdated: 'Updated',
         editOutline: 'Edit outline', back: 'Back',
-        noticeOk: 'Done', noticeFail: 'Operation failed: ', dismiss: 'Dismiss',
+        noticeFail: 'Operation failed: ', dismiss: 'Dismiss',
         storyTitle: 'Title', premise: 'Premise', notes: 'Notes',
-        id: 'id', name: 'Name', role: 'Role', figure: 'Figure', title: 'Title', summary: 'Summary', sceneFile: 'Scene file',
+        id: 'id', name: 'Name', role: 'Role', figure: 'Figure', figureHint: 'A file under figure/; may be empty or typed by hand', title: 'Title', summary: 'Summary', sceneFile: 'Scene file',
         addCharacter: 'Add character', addChapter: 'Add chapter', remove: 'Remove', addBranch: 'Add branch', target: 'To',
         save: 'Save', cancel: 'Cancel', unsaved: 'Unsaved changes',
         deleteChapter: 'Delete chapter',
         scriptEditor: 'Script editor', saveHint: 'Ctrl+S saves; every statement ends with a semicolon; resources are paths under game/.',
         template: (name) => `; ${name}\n; One statement per line, each ending with ";"; resources live under game/background, game/figure, game/bgm, game/vocal.\n`,
-        dropHint: 'Drop files here or click to pick', dropActive: 'Drop to import', replaceHint: 'Drop here to replace', placeholder: 'placeholder', uploaded: 'uploaded',
+        dropHint: 'Drop files here or click to pick', dropActive: 'Drop to import', replaceHint: 'Drop here to replace', replace: 'Replace', deleteAsset: 'Delete',
+        deleteAsk: (rel) => `Delete game/${rel}? Scripts that reference it will report an error.`,
+        placeholder: 'placeholder', uploaded: 'uploaded', addFile: 'Add file',
+        play: 'Play', pause: 'Pause', needPreview: 'Available once the preview is running',
         overwriteAsk: (name) => `${name} already exists. Overwrite it?`,
         conflictTitle: 'The agent changed this file', conflictBody: 'Your edits are still in the editor. Reloading discards them; overwriting discards the agent\'s changes.',
         reloadDiscard: 'Reload (discard my edits)', overwriteAnyway: 'Overwrite anyway',
@@ -96,24 +108,26 @@ window.__ModuleLoader__.load({
     };
     const zh = (locale) => String(locale ?? '').toLowerCase().startsWith('zh');
     const strings = (locale) => (zh(locale) ? STRINGS.zh : STRINGS.en);
-    const slug = (text) => String(text ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '').slice(0, 64) || 'chapter';
+    const slug = (text) => String(text ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_$/g, '').slice(0, 64) || 'chapter';
 
-    // 主题 token：全部来自宿主 design-platform.css 的 --dsw-alias-* 层（Theme inspect 可查）。
-    // 对比度取舍：正文继承宿主颜色；输入框和次级按钮用 bg-layer-1 填充 + border-l2，和面板底色拉开；
-    // 说明文字用 label-secondary，只有页脚时间戳用 label-tertiary。
+    // 调色板：宿主 design-platform.css 的 --dsw-alias-* 层（Theme inspect 可查），fallback 为浅色设计稿值。
+    // 画布 bg-layer-2（凹陷灰）/ 卡片 bg-layer-1（抬起的白）；正文 label-primary，说明 label-secondary，
+    // label-tertiary 只给静止态的垃圾桶图标。
     const T = {
-      error: 'var(--dsw-alias-state-error-primary)',
-      warn: 'var(--dsw-alias-state-warn-label)',
-      warnStrong: 'var(--dsw-alias-state-warn-primary)',
-      primaryFill: 'var(--dsw-alias-button-primary-fill)',
-      primaryHover: 'var(--dsw-alias-button-primary-hover)',
-      onColor: 'var(--dsw-alias-label-on-color)',
-      layer1: 'var(--dsw-alias-bg-layer-1)',
-      border: 'var(--dsw-alias-border-l2)',
-      label1: 'var(--dsw-alias-label-primary)',
-      label2: 'var(--dsw-alias-label-secondary)',
-      label3: 'var(--dsw-alias-label-tertiary)',
-      hover: 'var(--dsw-alias-interactive-bg-hover)',
+      canvas: 'var(--dsw-alias-bg-layer-2, #F7F8FA)',
+      card: 'var(--dsw-alias-bg-layer-1, #FFFFFF)',
+      border: 'var(--dsw-alias-border-l2, #E5E7EB)',
+      row: 'var(--dsw-alias-bg-layer-2, #F8FAFC)',
+      hover: 'var(--dsw-alias-interactive-bg-hover, #F3F4F6)',
+      label1: 'var(--dsw-alias-label-primary, #111827)',
+      label2: 'var(--dsw-alias-label-secondary, #6B7280)',
+      label3: 'var(--dsw-alias-label-tertiary, #9CA3AF)',
+      accent: 'var(--dsw-alias-brand-primary, #4F46E5)',
+      accentHover: 'var(--dsw-alias-button-primary-hover, #4338CA)',
+      onColor: 'var(--dsw-alias-label-on-color, #FFFFFF)',
+      ok: 'var(--dsw-alias-state-success-primary, #059669)',
+      warn: 'var(--dsw-alias-state-warn-primary, #D97706)',
+      danger: 'var(--dsw-alias-state-error-primary, #DC2626)',
     };
 
     const describe = (error) => error?.message ?? String(error);
@@ -230,67 +244,52 @@ window.__ModuleLoader__.load({
     }
 
     const style = {
-      h4: { margin: 0, fontSize: 12, color: T.label2, fontWeight: 600, letterSpacing: 0.02, textTransform: 'uppercase' },
-      ul: { margin: 0, padding: '0 0 0 16px' },
+      card: { background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, padding: 10, marginBottom: 10, minWidth: 0 },
+      cardTitle: { margin: 0, fontSize: 12, color: T.label2, fontWeight: 600, letterSpacing: 0.02 },
+      ellipsis: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 },
       code: { fontSize: 11, color: T.label2, overflowWrap: 'anywhere' },
       muted: { color: T.label2 },
-      section: { marginBottom: 16, minWidth: 0 },
       row: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 },
-      field: { flex: 1, minWidth: 0, padding: '4px 8px', borderRadius: 6, border: `1px solid ${T.border}`, background: T.layer1, color: T.label1, font: 'inherit', fontSize: 12 },
-      textarea: { width: '100%', boxSizing: 'border-box', padding: 8, borderRadius: 6, border: `1px solid ${T.border}`, background: T.layer1, color: T.label1, font: 'inherit', fontSize: 12, lineHeight: 1.5, resize: 'vertical' },
-      label: { fontSize: 11, color: T.label2, marginBottom: 2 },
+      field: { width: '100%', boxSizing: 'border-box', padding: '4px 8px', borderRadius: 6, border: `1px solid ${T.border}`, background: T.card, color: T.label1, font: 'inherit', fontSize: 12 },
+      textarea: { width: '100%', boxSizing: 'border-box', padding: 8, borderRadius: 6, border: `1px solid ${T.border}`, background: T.card, color: T.label1, font: 'inherit', fontSize: 12, lineHeight: 1.5, resize: 'vertical' },
+      label: { fontSize: 11, color: T.label2 },
     };
+    const ICON_BUTTON = { width: 28, height: 28, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none', borderRadius: 6, border: 'none', padding: 0 };
+    const THUMB = { width: 40, height: 40, borderRadius: 6, background: T.card, flex: 'none', objectFit: 'cover' };
+
+    /** 吸顶栏：负外边距吃掉根容器的内边距，钉在滚动容器顶部；根容器圆角 12，栏的顶角跟着圆。 */
+    const BAR = { position: 'sticky', top: 0, zIndex: 2, display: 'flex', alignItems: 'center', gap: 6, margin: '-12px -12px 10px', padding: '8px 12px', minWidth: 0, background: T.card, borderBottom: `1px solid ${T.border}`, borderRadius: '12px 12px 0 0' };
 
     function Button({ primary, onClick, disabled, title, children }) {
-      const fill = primary ? T.primaryFill : T.layer1;
-      const hoverFill = primary ? T.primaryHover : T.hover;
+      const [hover, setHover] = useState(false);
+      const fill = primary ? T.accent : T.card;
       return React.createElement('button', {
-        type: 'button', title, disabled, onClick,
+        type: 'button', title, disabled, onClick, onMouseEnter: () => setHover(true), onMouseLeave: () => setHover(false),
         style: {
-          padding: '5px 10px', borderRadius: 8, fontSize: 12, cursor: disabled ? 'default' : 'pointer', border: primary ? 'none' : `1px solid ${T.border}`,
-          background: fill, color: primary ? T.onColor : T.label1, opacity: disabled ? 0.6 : 1, whiteSpace: 'nowrap',
+          padding: '4px 10px', borderRadius: 8, font: 'inherit', fontSize: 12, cursor: disabled ? 'default' : 'pointer', border: primary ? 'none' : `1px solid ${T.border}`, flex: 'none',
+          background: hover && !disabled ? (primary ? T.accentHover : T.hover) : fill, color: primary ? T.onColor : T.label1, opacity: disabled ? 0.6 : 1, whiteSpace: 'nowrap',
         },
-        onMouseEnter: (e) => { if (!disabled) e.currentTarget.style.background = hoverFill; },
-        onMouseLeave: (e) => { e.currentTarget.style.background = fill; },
       }, children);
     }
 
-    function Section({ title, actions, children }) {
-      return React.createElement('section', { style: style.section },
-        React.createElement('div', { style: { ...style.row, marginBottom: 6 } },
-          React.createElement('h4', { style: { ...style.h4, flex: 1 } }, title), actions),
-        children);
-    }
-
-    function Diagnostic({ d, t, onOpen }) {
-      const clickable = typeof onOpen === 'function';
-      return React.createElement('div', { role: clickable ? 'button' : undefined, tabIndex: clickable ? 0 : undefined, onClick: () => onOpen?.(d), onKeyDown: (e) => { if (e.key === 'Enter') onOpen?.(d); },
-        style: { fontSize: 13, lineHeight: 1.5, padding: '6px 0', borderBottom: `1px solid ${T.border}`, cursor: clickable ? 'pointer' : 'default' } },
-        React.createElement('div', null,
-          React.createElement('span', { style: { color: d.severity === 'error' ? T.error : T.warn, fontWeight: 600 } }, d.severity === 'error' ? t.error : t.warning),
-          ' ', React.createElement('code', { style: style.code }, `${d.file}:${d.line}`),
-          ' ', React.createElement('span', { style: style.muted }, d.code)),
-        React.createElement('div', { style: { color: T.label2, marginTop: 2 } }, d.message));
-    }
-
-    /** 28×28 工具钮，与宿主侧栏页面的工具钮一致。 */
-    function IconButton({ label, onClick, disabled, children }) {
+    /** 28×28 工具钮，与宿主侧栏页面的工具钮一致；tone="danger" 时平时淡灰、hover 变红（删除）。 */
+    function IconButton({ label, onClick, disabled, tone, className, style: extra, children }) {
+      const [hover, setHover] = useState(false);
+      const danger = tone === 'danger';
       return React.createElement('button', {
-        type: 'button', title: label, 'aria-label': label, onClick, disabled,
-        style: {
-          width: 28, height: 28, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none',
-          borderRadius: 6, cursor: disabled ? 'default' : 'pointer', border: 'none', background: 'transparent', color: 'inherit', padding: 0, opacity: disabled ? 0.6 : 1,
-        },
-        onMouseEnter: (e) => { if (!disabled) e.currentTarget.style.background = T.hover; },
-        onMouseLeave: (e) => { e.currentTarget.style.background = 'transparent'; },
+        type: 'button', title: label, 'aria-label': label, onClick, disabled, className,
+        onMouseEnter: () => setHover(true), onMouseLeave: () => setHover(false),
+        style: { ...ICON_BUTTON, cursor: disabled ? 'default' : 'pointer', background: hover && !disabled ? T.hover : 'transparent', color: danger ? (hover ? T.danger : T.label3) : 'inherit', opacity: disabled ? 0.6 : 1, transition: 'color .12s', ...extra },
       }, children);
     }
 
     const icon = (d, extra) => React.createElement('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, ...extra },
       React.createElement('path', { d }));
+    const small = { width: 12, height: 12, strokeWidth: 2 };
     const ICONS = {
       refresh: icon('M13 8a5 5 0 1 1-1.5-3.5M13 2v3h-3'),
       play: icon('M5 3.5v9l7-4.5z', { fill: 'currentColor' }),
+      pause: icon('M5 3.5h2.5v9H5zM8.5 3.5H11v9H8.5z', { fill: 'currentColor' }),
       stop: icon('M4.5 4.5h7v7h-7z', { fill: 'currentColor' }),
       restart: icon('M2.5 8a5.5 5.5 0 1 0 1.6-3.9M4 1.5v3h3'),
       popOut: icon('M6 2.5H3.5a1 1 0 0 0-1 1V12a1 1 0 0 0 1 1h8.5a1 1 0 0 0 1-1V9.5M9.5 2.5h4v4M13.5 2.5 7.5 8.5'),
@@ -299,9 +298,66 @@ window.__ModuleLoader__.load({
       close: icon('M4 4l8 8M12 4l-8 8'),
       plus: icon('M8 3v10M3 8h10'),
       trash: icon('M3 4.5h10M6.5 4.5v-1a1 1 0 0 1 1-1h1a1 1 0 0 1 1 1v1M4.5 4.5l.6 8a1 1 0 0 0 1 .9h3.8a1 1 0 0 0 1-.9l.6-8'),
-      edit: icon('M3 13h10M4 10.5 10.5 4a1.2 1.2 0 0 1 1.7 1.7L5.7 12.2 3.5 12.7z'),
+      swap: icon('M2.5 5.5h9M9 2.5l3 3-3 3M13.5 10.5h-9M7 7.5l-3 3 3 3'),
+      image: icon('M2.5 3.5h11v9h-11zM2.5 10.5l3-3 2.5 2.5 2-2 3.5 3.5'),
       back: icon('M10 3 5 8l5 5'),
+      check: icon('M3 8.5l3 3 7-7', small),
+      cross: icon('M4.5 4.5l7 7M11.5 4.5l-7 7', small),
+      warn: icon('M8 2.5 14.5 13.5h-13zM8 7v3.5M8 12.2v.3', small),
     };
+
+    const Tag = (text, color) => React.createElement('span', { style: { fontSize: 11, lineHeight: '16px', color, border: `1px solid ${color}`, borderRadius: 999, padding: '0 6px', flex: 'none', fontWeight: 600, whiteSpace: 'nowrap' } }, text);
+    const Chip = (text) => React.createElement('span', { style: { fontSize: 11, lineHeight: '18px', color: T.accent, background: T.row, borderRadius: 999, padding: '0 8px', whiteSpace: 'nowrap' } }, text);
+    const Code = (text, extra) => React.createElement('code', { style: { ...style.code, ...style.ellipsis, ...extra } }, text);
+
+    /** 白色圆角卡片区块。 */
+    function Card({ title, actions, children }) {
+      return React.createElement('section', { style: style.card },
+        React.createElement('div', { style: { ...style.row, marginBottom: 6 } },
+          React.createElement('h4', { style: { ...style.cardTitle, flex: 1, ...style.ellipsis } }, title), actions),
+        children);
+    }
+
+    /** 行卡片：hover 浅灰底；给了 onClick 就是可点的（role=button），trailing 是右侧的 → 提示，hover 时加深。 */
+    function Row({ onClick, title, style: extra, trailing, children }) {
+      const [hover, setHover] = useState(false);
+      const clickable = typeof onClick === 'function';
+      return React.createElement('div', {
+        ...(clickable ? { role: 'button', tabIndex: 0, onClick, onKeyDown: (e) => { if (e.key === 'Enter') onClick(); } } : {}),
+        title, 'aria-label': clickable ? title : undefined,
+        onMouseEnter: () => setHover(true), onMouseLeave: () => setHover(false),
+        style: { display: 'flex', alignItems: 'center', gap: 8, padding: '6px 8px', borderRadius: 8, cursor: clickable ? 'pointer' : 'default', minWidth: 0, background: hover ? T.hover : 'transparent', ...extra },
+      }, children, trailing && React.createElement('span', { 'aria-hidden': true, style: { color: T.accent, flex: 'none', opacity: hover ? 1 : 0.4, transition: 'opacity .12s' } }, trailing));
+    }
+
+    /** Lint 胶囊：0 错误 → 绿 ✓ 0；有错 → 红 ✕ n；有警告 → 追加琥珀 ⚠ n。完整计数放 title。 */
+    function LintPill({ errors, warnings, t }) {
+      const pill = (color, glyph, count) => React.createElement('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 11, lineHeight: '18px', fontWeight: 600, color, border: `1px solid ${color}`, borderRadius: 999, padding: '0 7px', whiteSpace: 'nowrap' } }, glyph, count);
+      return React.createElement('div', { role: 'status', title: `${errors} ${t.errors}, ${warnings} ${t.warnings}`, style: { display: 'inline-flex', gap: 4, flex: 'none' } },
+        pill(errors > 0 ? T.danger : T.ok, errors > 0 ? ICONS.cross : ICONS.check, errors),
+        warnings > 0 && pill(T.warn, ICONS.warn, warnings));
+    }
+
+    /** 页签：总览 / 大纲。选中项灰底加粗，不用主色——主色只给“可点击的脚本”和主保存按钮。 */
+    function Tabs({ view, t, onTab }) {
+      return React.createElement('div', { role: 'tablist', style: { display: 'inline-flex', border: `1px solid ${T.border}`, borderRadius: 8, overflow: 'hidden', background: T.card, flex: 'none' } },
+        [['overview', t.overviewTab], ['outline', t.outlineTab]].map(([key, label]) => {
+          const active = view === key;
+          return React.createElement('button', { key, type: 'button', role: 'tab', 'aria-selected': active, onClick: () => onTab(key),
+            style: { padding: '4px 10px', font: 'inherit', fontSize: 12, border: 'none', cursor: 'pointer', background: active ? T.row : 'transparent', color: active ? T.label1 : T.label2, fontWeight: active ? 600 : 400 } }, label);
+        }));
+    }
+
+    function Diagnostic({ d, t, onOpen }) {
+      return React.createElement(Row, { onClick: () => onOpen(d), style: { padding: '6px 8px', alignItems: 'flex-start', borderBottom: `1px solid ${T.border}`, borderRadius: 0 } },
+        React.createElement('div', { style: { flex: 1, minWidth: 0, fontSize: 12, lineHeight: 1.5 } },
+          React.createElement('div', { style: style.row },
+            React.createElement('span', { style: { color: d.severity === 'error' ? T.danger : T.warn, fontWeight: 600, flex: 'none' } }, d.severity === 'error' ? t.error : t.warning),
+            Code(`${d.file}:${d.line}`, { color: T.label1 }),
+            React.createElement('span', { style: style.muted }, d.code)),
+          React.createElement('div', { style: { color: T.label2, marginTop: 2 } }, d.message)),
+        React.createElement('span', { 'aria-hidden': true, style: { color: T.accent, opacity: 0.4 } }, '→'));
+    }
 
     /** 16:9 游戏帧：宽度跟随容器、不超出视口高度；窄栏里等比缩小，绝不拉伸。 */
     function GameFrame({ url, reloadKey }) {
@@ -311,18 +367,18 @@ window.__ModuleLoader__.load({
       });
     }
 
-    function Notice({ notice, t, onDismiss }) {
-      if (!notice) return null;
-      const failed = notice.kind === 'error';
-      return React.createElement('div', { role: failed ? 'alert' : 'status', style: { ...style.row, alignItems: 'flex-start', margin: '0 0 10px', padding: '6px 10px', borderRadius: 8, fontSize: 12, lineHeight: 1.5, border: `1px solid ${failed ? T.error : T.border}`, color: failed ? T.error : 'inherit' } },
-        React.createElement('span', { style: { flex: 1, minWidth: 0, whiteSpace: 'pre-wrap' } }, `${failed ? t.noticeFail : t.noticeOk} ${notice.text}`),
+    /** 只报告失败；成功不弹横幅——结果直接体现在重读后的列表、胶囊和预览按钮上。 */
+    function ErrorBanner({ notice, t, onDismiss }) {
+      if (!notice || notice.kind !== 'error') return null;
+      return React.createElement('div', { role: 'alert', style: { ...style.row, alignItems: 'flex-start', margin: '0 0 10px', padding: '6px 10px', borderRadius: 8, fontSize: 12, lineHeight: 1.5, border: `1px solid ${T.danger}`, background: T.card, color: T.danger } },
+        React.createElement('span', { style: { flex: 1, minWidth: 0, whiteSpace: 'pre-wrap' } }, `${t.noticeFail}${notice.text}`),
         React.createElement(IconButton, { label: t.dismiss, onClick: onDismiss }, ICONS.close));
     }
 
     function Field({ label, value, onChange, placeholder, multiline, rows }) {
       const props = { value: value ?? '', placeholder, onChange: (e) => onChange(e.target.value), 'aria-label': label, style: multiline ? { ...style.textarea, minHeight: 56 } : style.field };
       return React.createElement('label', { style: { display: 'block', marginBottom: 8, minWidth: 0 } },
-        React.createElement('div', { style: style.label }, label),
+        React.createElement('div', { style: { ...style.label, marginBottom: 2 } }, label),
         multiline ? React.createElement('textarea', { ...props, rows: rows ?? 3 }) : React.createElement('input', { ...props, type: 'text' }));
     }
 
@@ -330,55 +386,116 @@ window.__ModuleLoader__.load({
     function CreateProject({ t, busy, create }) {
       const [dirName, setDirName] = useState('webgal-game');
       const [title, setTitle] = useState('');
-      return React.createElement('div', { style: { padding: 12, fontSize: 13, lineHeight: 1.6 } },
-        React.createElement('p', { style: { margin: '0 0 10px' } }, t.noProject),
+      return React.createElement(Card, { title: 'WebGAL' },
+        React.createElement('p', { style: { margin: '0 0 10px', fontSize: 13 } }, t.noProject),
         React.createElement(Field, { label: t.createDir, value: dirName, onChange: setDirName }),
         React.createElement(Field, { label: t.createTitle, value: title, onChange: setTitle }),
         React.createElement(Button, { primary: true, disabled: busy, onClick: () => create(dirName.trim() || 'webgal-game', title.trim()) }, t.create));
     }
 
-    /** 一个素材投放区：拖入或点选文件即新增；拖到已有素材卡片上则同名替换（路径不变，剧本引用不断）。 */
-    function AssetZone({ kind, files, sources, accept, busy, t, onImport }) {
-      const [over, setOver] = useState(false);
-      const inputRef = useRef(null);
-      return React.createElement('div', { role: 'button', tabIndex: 0, 'aria-label': kind,
-        onDragOver: (e) => { e.preventDefault(); setOver(true); }, onDragLeave: () => setOver(false),
-        onDrop: (e) => { e.preventDefault(); setOver(false); if (e.dataTransfer.files.length) onImport(kind, e.dataTransfer.files); },
-        onClick: () => inputRef.current?.click(), onKeyDown: (e) => { if (e.key === 'Enter') inputRef.current?.click(); },
-        style: { flex: '1 1 45%', minWidth: 0, padding: 8, borderRadius: 8, border: `1px dashed ${over ? T.primaryFill : T.border}`, background: over ? T.hover : 'transparent', cursor: 'pointer', fontSize: 12 } },
-        React.createElement('input', { ref: inputRef, type: 'file', multiple: true, accept, disabled: busy, style: { display: 'none' },
-          onChange: (e) => { if (e.target.files.length) onImport(kind, e.target.files); e.target.value = ''; } }),
-        React.createElement('div', { style: style.row }, React.createElement('strong', null, kind), React.createElement('span', { style: style.muted }, `· ${files.length}`)),
-        React.createElement('div', { style: { color: T.label2, marginTop: 2 } }, over ? t.dropActive : t.dropHint),
-        files.map((file) => React.createElement(AssetCard, { key: file, rel: `${kind}/${file}`, source: sources[`${kind}/${file}`], t, disabled: busy, onReplace: (rel, list) => onImport(kind, list, rel) })));
+    /** 试听：一个 <audio> 对应一个按钮；没有预览服务就没有 URL，按钮禁用并提示。 */
+    function AudioButton({ url, t }) {
+      const ref = useRef(null);
+      const [playing, setPlaying] = useState(false);
+      useEffect(() => {
+        const el = ref.current;
+        if (!el) return;
+        const sync = () => setPlaying(!el.paused && !el.ended);
+        el.addEventListener('play', sync); el.addEventListener('pause', sync); el.addEventListener('ended', sync);
+        return () => { el.removeEventListener('play', sync); el.removeEventListener('pause', sync); el.removeEventListener('ended', sync); };
+      }, []);
+      return React.createElement('span', { style: { ...THUMB, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' } },
+        React.createElement('audio', { ref, src: url ?? undefined, preload: 'none' }),
+        React.createElement(IconButton, { label: url ? (playing ? t.pause : t.play) : t.needPreview, disabled: !url,
+          onClick: () => { const el = ref.current; if (!el) return; if (el.paused) el.play().catch(() => {}); else el.pause(); } },
+          playing ? ICONS.pause : ICONS.play));
     }
 
-    /** 已有素材卡片：显示来源；接收拖放做同名替换。 */
-    function AssetCard({ rel, source, t, disabled, onReplace }) {
+    /** 预览服务提供的素材 URL（game/ 由工程目录托管）；服务没跑时为 null，缩略图与试听退回禁用态。 */
+    const assetUrl = (baseUrl, rel) => (baseUrl ? `${baseUrl}game/${rel.split('/').map(encodeURIComponent).join('/')}` : null);
+    const leaveWhenOutside = (setOver) => (e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOver(false); };
+
+    /**
+     * 已有素材条目：浅灰实底、无虚线边框；拖文件到条目上 = 同名替换（路径不变，剧本引用不断）；
+     * hover 浮现「替换 / 删除」。图片显示缩略图，音频带试听按钮——都来自预览服务，没启动时退回占位。
+     */
+    function AssetCard({ kind, file, source, t, disabled, baseUrl, onReplace, onDelete }) {
+      const rel = `${kind}/${file}`;
       const [over, setOver] = useState(false);
-      const badge = (text, color) => React.createElement('span', { style: { fontSize: 11, color, border: `1px solid ${color}`, borderRadius: 4, padding: '0 5px', flex: 'none', fontWeight: 600 } }, text);
+      const [hover, setHover] = useState(false);
+      const inputRef = useRef(null);
+      const url = assetUrl(baseUrl, rel);
+      const image = kind === 'background' || kind === 'figure';
+      const preview = image
+        ? (url
+          ? React.createElement('img', { src: url, alt: '', loading: 'lazy', style: THUMB, onError: (e) => { e.currentTarget.style.visibility = 'hidden'; } })
+          : React.createElement('span', { title: t.needPreview, style: { ...THUMB, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: T.label3 } }, ICONS.image))
+        : React.createElement(AudioButton, { url, t });
+      const stop = (fn) => (e) => { e.stopPropagation(); fn(); };
       return React.createElement('div', { role: 'button', tabIndex: 0, title: `${t.replaceHint}: ${rel}`, 'aria-label': rel,
-        onDragOver: (e) => { e.preventDefault(); e.stopPropagation(); if (!disabled) setOver(true); }, onDragLeave: () => setOver(false),
+        onDragOver: (e) => { e.preventDefault(); e.stopPropagation(); if (!disabled) setOver(true); }, onDragLeave: leaveWhenOutside(setOver),
         onDrop: (e) => { e.preventDefault(); e.stopPropagation(); setOver(false); if (e.dataTransfer.files.length) onReplace(rel, e.dataTransfer.files); },
         onClick: (e) => e.stopPropagation(),
-        style: { ...style.row, marginTop: 4, padding: '4px 6px', borderRadius: 6, border: `1px dashed ${over ? T.primaryFill : T.border}`, background: over ? T.hover : T.layer1, cursor: 'pointer', opacity: disabled ? 0.6 : 1 } },
-        React.createElement('code', { style: { ...style.code, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: T.label1 } }, rel.replace(/^[^/]+\//, '')),
-        source === 'placeholder' && badge(t.placeholder, T.warnStrong),
-        source === 'upload' && badge(t.uploaded, T.label2));
+        onKeyDown: (e) => { if (e.key === 'Enter' && !disabled) inputRef.current?.click(); },
+        onMouseEnter: () => setHover(true), onMouseLeave: () => setHover(false),
+        style: { ...style.row, gap: 8, marginTop: 4, padding: '4px 6px', borderRadius: 6, background: over ? T.hover : T.row, outline: over ? `1px dashed ${T.accent}` : 'none', cursor: 'pointer', opacity: disabled ? 0.6 : 1 } },
+        preview,
+        React.createElement('div', { style: { flex: 1, minWidth: 0 } },
+          Code(file, { color: T.label1 }),
+          React.createElement('div', { style: { ...style.row, gap: 4, marginTop: 2 } },
+            source === 'placeholder' && Tag(t.placeholder, T.warn),
+            source === 'upload' && Tag(t.uploaded, T.label2))),
+        React.createElement('div', { style: { ...style.row, gap: 2, flex: 'none', opacity: hover || over ? 1 : 0, pointerEvents: hover ? 'auto' : 'none' } },
+          React.createElement(IconButton, { label: t.replace, disabled, onClick: stop(() => inputRef.current?.click()) }, ICONS.swap),
+          React.createElement(IconButton, { label: t.deleteAsset, tone: 'danger', disabled, onClick: stop(() => onDelete(rel)) }, ICONS.trash)),
+        React.createElement('input', { ref: inputRef, type: 'file', accept: ACCEPT[kind], disabled, style: { display: 'none' },
+          onChange: (e) => { if (e.target.files.length) onReplace(rel, e.target.files); e.target.value = ''; } }));
+    }
+
+    /**
+     * 一个素材分类：空的时候整块是投放区（居中一句拖拽提示，点一下选文件）；
+     * 有文件时外框细实线、只在拖拽经过时变蓝色虚线，标题栏右侧一个紧凑的「+」。
+     */
+    function AssetZone({ kind, files, sources, accept, busy, t, onImport, baseUrl, onDelete }) {
+      const [over, setOver] = useState(false);
+      const inputRef = useRef(null);
+      const empty = files.length === 0;
+      const pick = () => inputRef.current?.click();
+      return React.createElement('div', {
+        'aria-label': kind,
+        ...(empty ? { role: 'button', tabIndex: 0, onClick: pick, onKeyDown: (e) => { if (e.key === 'Enter') pick(); } } : {}),
+        onDragOver: (e) => { e.preventDefault(); if (!busy) setOver(true); }, onDragLeave: leaveWhenOutside(setOver),
+        onDrop: (e) => { e.preventDefault(); setOver(false); if (e.dataTransfer.files.length) onImport(kind, e.dataTransfer.files); },
+        style: { flex: '1 1 45%', minWidth: 0, padding: empty ? 14 : 8, borderRadius: 8, fontSize: 12, cursor: empty ? 'pointer' : 'default', background: over ? T.hover : 'transparent',
+          border: `1px ${empty || over ? 'dashed' : 'solid'} ${over ? T.accent : T.border}` } },
+        React.createElement('input', { ref: inputRef, type: 'file', multiple: true, accept, disabled: busy, style: { display: 'none' },
+          onChange: (e) => { if (e.target.files.length) onImport(kind, e.target.files); e.target.value = ''; } }),
+        empty
+          ? React.createElement('div', { style: { textAlign: 'center' } },
+              React.createElement('div', { style: { fontWeight: 600, color: T.label1 } }, kind),
+              React.createElement('div', { style: { color: over ? T.accent : T.label2, marginTop: 2 } }, over ? t.dropActive : t.dropHint))
+          : React.createElement(React.Fragment, null,
+              React.createElement('div', { style: { ...style.row, marginBottom: 4 } },
+                React.createElement('strong', null, kind), React.createElement('span', { style: style.muted }, `· ${files.length}`),
+                React.createElement('span', { style: { flex: 1 } }),
+                React.createElement(IconButton, { label: `${t.addFile} · ${kind}`, onClick: pick, disabled: busy }, ICONS.plus)),
+              files.map((file) => React.createElement(AssetCard, { key: file, kind, file, source: sources[`${kind}/${file}`], t, disabled: busy, baseUrl, onReplace: (rel, list) => onImport(kind, list, rel), onDelete }))));
     }
 
     /** 大纲编辑：整个 story 作为一次 patch 提交（数组整体替换，与 webgal_story 的语义一致）。 */
-    function OutlineEditor({ t, story, busy, onSave, onClose }) {
+    function OutlineEditor({ t, story, figures, busy, onSave, onClose }) {
       const [draft, setDraft] = useState(() => ({ title: '', premise: '', notes: '', characters: [], chapters: [], ...story }));
       // 打开时的大纲指纹：保存时带上，Agent 在此期间改过 story.json 就由 Host 拒绝
       const [openedHash] = useState(() => hashText(JSON.stringify(story)));
       const set = (key, value) => setDraft((d) => ({ ...d, [key]: value }));
       const patchItem = (list, index, patch) => list.map((item, i) => (i === index ? { ...item, ...patch } : item));
       const removeItem = (list, index) => list.filter((_, i) => i !== index);
-      const rowStyle = { padding: '6px 0', borderBottom: `1px solid ${T.border}` };
-      const tag = (text, basis) => React.createElement('span', { style: { ...style.label, margin: 0, flex: `0 0 ${basis}px` } }, text);
-      const input = (value, onChange, basis, placeholder) => React.createElement('input', { style: { ...style.field, flex: `${basis} 1 60px` }, value, placeholder, onChange: (e) => onChange(e.target.value) });
-      const trash = (label, onClick) => React.createElement(IconButton, { label, onClick }, ICONS.trash);
+      // 字段单元：标签在上、控件在下；flex 为数字时按比例分宽，字符串原样作为 flex 值；minWidth 0 让窄栏里也能收缩不溢出
+      const cell = (label, control, flex = 1, marginTop = 0) => React.createElement('label', { style: { display: 'flex', flexDirection: 'column', gap: 2, flex: typeof flex === 'number' ? `${flex} 1 0` : flex, minWidth: 0, marginTop } },
+        React.createElement('span', { style: style.label }, label), control);
+      const input = (value, onChange, placeholder, extra = {}) => React.createElement('input', { style: style.field, value: value ?? '', placeholder, onChange: (e) => onChange(e.target.value), ...extra });
+      const divider = (index) => (index > 0 ? { borderTop: `1px solid ${T.border}` } : {});
+      const trash = (label, onClick) => React.createElement(IconButton, { label, tone: 'danger', onClick, style: { alignSelf: 'flex-end' } }, ICONS.trash);
       const save = () => onSave({
         title: draft.title, premise: draft.premise, notes: draft.notes,
         characters: draft.characters.map(({ id, name, role, figure }) => ({ id, ...(name ? { name } : {}), ...(role ? { role } : {}), ...(figure ? { figure } : {}) })),
@@ -386,17 +503,17 @@ window.__ModuleLoader__.load({
           ...(ch.branches?.length ? { branches: ch.branches.map((b) => ({ ...(b.label ? { label: b.label } : {}), to: b.to })) } : {}) })),
       }, openedHash);
 
-      const header = React.createElement('div', { style: { ...style.row, marginBottom: 8 } },
-        React.createElement(IconButton, { label: t.back, onClick: onClose }, ICONS.back),
-        React.createElement('span', { style: { flex: 1, fontWeight: 600 } }, t.editOutline),
-        React.createElement(Button, { onClick: onClose }, t.cancel),
-        React.createElement(Button, { primary: true, disabled: busy, onClick: save }, t.save));
-      const characterRows = draft.characters.map((c, i) => React.createElement('div', { key: i, style: { ...style.row, ...rowStyle, flexWrap: 'wrap' } },
-        tag(t.id, 20), input(c.id, (v) => set('characters', patchItem(draft.characters, i, { id: v })), 1),
-        tag(t.name, 28), input(c.name, (v) => set('characters', patchItem(draft.characters, i, { name: v })), 1),
-        tag(t.role, 28), input(c.role, (v) => set('characters', patchItem(draft.characters, i, { role: v })), 1),
-        tag(t.figure, 28), input(c.figure, (v) => set('characters', patchItem(draft.characters, i, { figure: v })), 1, 'figure/soyo.png'),
-        trash(t.remove, () => set('characters', removeItem(draft.characters, i)))));
+      // 人物两行：id / 名字 / 立绘（figure/ 下拉的 datalist，可留空可手填），定位独占第二行
+      const characterRows = draft.characters.map((c, i) => {
+        const patch = (p) => set('characters', patchItem(draft.characters, i, p));
+        return React.createElement('div', { key: i, style: { padding: '8px 0', ...divider(i) } },
+          React.createElement('div', { style: { ...style.row, gap: 8, alignItems: 'flex-end' } },
+            cell(t.id, input(c.id, (v) => patch({ id: v })), 1),
+            cell(t.name, input(c.name, (v) => patch({ name: v })), 1),
+            cell(t.figure, input(c.figure, (v) => patch({ figure: v }), t.figureHint, { list: FIGURE_LIST_ID }), 1.2),
+            trash(t.remove, () => set('characters', removeItem(draft.characters, i)))),
+          React.createElement('div', { style: { display: 'flex' } }, cell(t.role, input(c.role, (v) => patch({ role: v })), 1, 6)));
+      });
       const chapterRows = draft.chapters.map((ch, i) => {
         const others = draft.chapters.filter((_, j) => j !== i);
         const patchChapter = (patch) => set('chapters', patchItem(draft.chapters, i, patch));
@@ -405,24 +522,22 @@ window.__ModuleLoader__.load({
           const gone = ch.id;
           setDraft((d) => ({ ...d, chapters: removeItem(d.chapters, i).map((c) => ({ ...c, branches: (c.branches ?? []).filter((b) => b.to !== gone) })) }));
         };
-        const branchRows = (ch.branches ?? []).map((b, j) => React.createElement('div', { key: j, style: { ...style.row, marginTop: 4 } },
-          tag(`${t.branch} ${j + 1}`, 56),
-          input(b.label, (v) => patchChapter({ branches: patchItem(ch.branches, j, { label: v }) }), 1, t.name),
-          React.createElement('span', { style: style.muted }, '→'),
-          React.createElement('select', { style: style.field, value: b.to, 'aria-label': t.target, onChange: (e) => patchChapter({ branches: patchItem(ch.branches, j, { to: e.target.value }) }) },
+        const branchRows = (ch.branches ?? []).map((b, j) => React.createElement('div', { key: j, style: { ...style.row, gap: 6, marginTop: 6, alignItems: 'flex-end' } },
+          cell(`${t.branch} ${j + 1}`, input(b.label, (v) => patchChapter({ branches: patchItem(ch.branches, j, { label: v }) }), t.name), 1),
+          React.createElement('span', { style: { ...style.muted, paddingBottom: 6, flex: 'none' } }, '→'),
+          cell(t.target, React.createElement('select', { style: style.field, value: b.to ?? '', 'aria-label': t.target, onChange: (e) => patchChapter({ branches: patchItem(ch.branches, j, { to: e.target.value }) }) },
             React.createElement('option', { value: '' }, `— ${t.target} —`),
-            others.map((o) => React.createElement('option', { key: o.id, value: o.id }, o.title || o.id))),
+            others.map((o) => React.createElement('option', { key: o.id, value: o.id }, o.title || o.id))), 1),
           trash(t.remove, () => patchChapter({ branches: removeItem(ch.branches, j) }))));
-        const addBranch = React.createElement('div', { style: { marginTop: 4 } },
+        const addBranch = React.createElement('div', { style: { marginTop: 6 } },
           React.createElement(Button, { onClick: () => patchChapter({ branches: [...(ch.branches ?? []), { label: '', to: '' }] }) }, ICONS.plus, ' ', t.addBranch));
-        return React.createElement('div', { key: i, style: { ...rowStyle, padding: '8px 0' } },
-          React.createElement('div', { style: { ...style.row, flexWrap: 'wrap' } },
-            tag(t.id, 20), input(ch.id, (v) => patchChapter({ id: v }), 1),
-            tag(t.title, 28), input(ch.title, (v) => patchChapter({ title: v }), 2),
+        return React.createElement('div', { key: i, style: { padding: '8px 0', ...divider(i) } },
+          React.createElement('div', { style: { ...style.row, gap: 8, alignItems: 'flex-end' } },
+            cell(t.id, input(ch.id, (v) => patchChapter({ id: v })), 1),
+            cell(t.title, input(ch.title, (v) => patchChapter({ title: v })), 2),
             trash(t.deleteChapter, removeChapter)),
-          React.createElement('div', { style: { ...style.row, marginTop: 4 } },
-            tag(t.sceneFile, 56), input(ch.scene, (v) => patchChapter({ scene: v }), 1, `${slug(ch.id)}.txt`)),
-          React.createElement('textarea', { style: { ...style.textarea, minHeight: 44, marginTop: 4 }, rows: 2, placeholder: t.summary, 'aria-label': t.summary, value: ch.summary ?? '', onChange: (e) => patchChapter({ summary: e.target.value }) }),
+          React.createElement('div', { style: { display: 'flex' } }, cell(t.sceneFile, input(ch.scene, (v) => patchChapter({ scene: v }), `${slug(ch.id)}.txt`), 1, 6)),
+          cell(t.summary, React.createElement('textarea', { style: { ...style.textarea, minHeight: 44 }, rows: 2, value: ch.summary ?? '', onChange: (e) => patchChapter({ summary: e.target.value }) }), '0 0 100%', 6),
           ...branchRows,
           addBranch);
       });
@@ -430,12 +545,18 @@ window.__ModuleLoader__.load({
       const addChapter = React.createElement(Button, { onClick: () => set('chapters', [...draft.chapters, { id: `chapter${draft.chapters.length + 1}`, title: '', scene: '', summary: '', branches: [] }]) }, ICONS.plus, ' ', t.addChapter);
 
       return React.createElement('div', null,
-        header,
-        React.createElement(Field, { label: t.storyTitle, value: draft.title, onChange: (v) => set('title', v) }),
-        React.createElement(Field, { label: t.premise, value: draft.premise, onChange: (v) => set('premise', v), multiline: true }),
-        React.createElement(Field, { label: t.notes, value: draft.notes, onChange: (v) => set('notes', v), multiline: true, rows: 4 }),
-        React.createElement(Section, { title: `${t.characters} · ${draft.characters.length}`, actions: addCharacter }, characterRows),
-        React.createElement(Section, { title: `${t.chapters} · ${draft.chapters.length}`, actions: addChapter }, chapterRows));
+        React.createElement('div', { style: BAR },
+          React.createElement(IconButton, { label: t.back, onClick: onClose }, ICONS.back),
+          React.createElement('span', { style: { flex: 1, minWidth: 0, fontWeight: 600, ...style.ellipsis } }, t.editOutline),
+          React.createElement(Button, { onClick: onClose }, t.cancel),
+          React.createElement(Button, { primary: true, disabled: busy, onClick: save }, t.save)),
+        React.createElement('datalist', { id: FIGURE_LIST_ID }, figures.map((f) => React.createElement('option', { key: f, value: `figure/${f}` }))),
+        React.createElement(Card, { title: t.storyTitle },
+          React.createElement(Field, { label: t.storyTitle, value: draft.title, onChange: (v) => set('title', v) }),
+          React.createElement(Field, { label: t.premise, value: draft.premise, onChange: (v) => set('premise', v), multiline: true }),
+          React.createElement(Field, { label: t.notes, value: draft.notes, onChange: (v) => set('notes', v), multiline: true, rows: 4 })),
+        React.createElement(Card, { title: `${t.characters} · ${draft.characters.length}`, actions: addCharacter }, characterRows),
+        React.createElement(Card, { title: `${t.chapters} · ${draft.chapters.length}`, actions: addChapter }, chapterRows));
     }
 
     /**
@@ -457,33 +578,32 @@ window.__ModuleLoader__.load({
         el.scrollTop = Math.max(0, (target.jumpLine - 3) * 20);
       }, []);
       return React.createElement('div', null,
-        React.createElement('div', { style: { ...style.row, marginBottom: 8 } },
+        React.createElement('div', { style: BAR },
           React.createElement(IconButton, { label: t.back, onClick: () => { if (!isDirty || window.confirm(t.unsaved)) onClose(); } }, ICONS.back),
-          React.createElement('span', { style: { flex: 1, minWidth: 0 } }, t.scriptEditor, ' ', React.createElement('code', { style: style.code }, target.scene)),
-          isDirty && React.createElement('span', { style: { fontSize: 11, color: T.warn } }, t.unsaved),
+          React.createElement('span', { style: { flex: 1, minWidth: 0, fontWeight: 600, ...style.ellipsis } }, t.scriptEditor, ' ', Code(target.scene, { fontWeight: 400, color: T.label2 })),
+          isDirty && Tag(t.unsaved, T.warn),
           React.createElement(Button, { primary: true, disabled: busy || !isDirty, onClick: () => onSave(false) }, t.save)),
-        target.conflict && React.createElement('div', { role: 'alert', style: { margin: '0 0 8px', padding: '6px 10px', borderRadius: 8, fontSize: 12, lineHeight: 1.5, border: `1px solid ${T.error}`, color: T.error } },
+        target.conflict && React.createElement('div', { role: 'alert', style: { margin: '0 0 10px', padding: '8px 10px', borderRadius: 10, fontSize: 12, lineHeight: 1.5, border: `1px solid ${T.danger}`, background: T.card, color: T.danger } },
           React.createElement('div', { style: { fontWeight: 600 } }, t.conflictTitle),
           React.createElement('div', { style: { color: T.label2 } }, t.conflictBody),
           React.createElement('div', { style: { ...style.row, marginTop: 6 } },
             React.createElement(Button, { onClick: onReload }, t.reloadDiscard),
             React.createElement(Button, { primary: true, disabled: busy, onClick: () => onSave(true) }, t.overwriteAnyway))),
         React.createElement('textarea', { ref, spellCheck: false, 'aria-label': target.scene,
-          style: { ...style.textarea, minHeight: 360, fontFamily: 'ui-monospace, Consolas, monospace', fontSize: 12, lineHeight: '20px' },
+          style: { ...style.textarea, minHeight: 360, padding: 10, borderRadius: 10, fontFamily: 'ui-monospace, Consolas, monospace', fontSize: 12, lineHeight: '20px' },
           value: target.content, onChange: (e) => setTarget((cur) => ({ ...cur, content: e.target.value })),
           onKeyDown: (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (isDirty && !busy) onSave(false); } } }),
         React.createElement('div', { style: { fontSize: 11, color: T.label2, margin: '4px 0 8px' } }, t.saveHint),
-        React.createElement(Section, { title: `${t.diagnostics} · ${target.scene}` },
-          mine.length === 0 ? React.createElement('span', { style: style.muted }, t.clean)
-            : mine.map((d, i) => React.createElement(Diagnostic, { key: i, d, t, onOpen: (diag) => {
-              const el = ref.current;
-              if (!el) return;
-              const lines = target.content.split('\n');
-              const start = lines.slice(0, diag.line - 1).reduce((n, l) => n + l.length + 1, 0);
-              el.focus();
-              el.setSelectionRange(start, start + (lines[diag.line - 1]?.length ?? 0));
-              el.scrollTop = Math.max(0, (diag.line - 3) * 20);
-            } }))));
+        mine.length > 0 && React.createElement(Card, { title: `${t.diagnostics} · ${target.scene}` },
+          mine.map((d, i) => React.createElement(Diagnostic, { key: i, d, t, onOpen: (diag) => {
+            const el = ref.current;
+            if (!el) return;
+            const lines = target.content.split('\n');
+            const start = lines.slice(0, diag.line - 1).reduce((n, l) => n + l.length + 1, 0);
+            el.focus();
+            el.setSelectionRange(start, start + (lines[diag.line - 1]?.length ?? 0));
+            el.scrollTop = Math.max(0, (diag.line - 3) * 20);
+          } }))));
     }
 
     function Panel({ sessionId, files, locale, commands, fileUpload, sidebarRight, useTabInfo }) {
@@ -549,7 +669,7 @@ window.__ModuleLoader__.load({
         return () => { alive = false; };
       }, [snapshotHash]); // eslint-disable-line react-hooks/exhaustive-deps -- 只在快照指纹变化时跑
 
-      /** 所有面板写入共用：busy 标记 + 失败进通知条；ignore 命中的错误由调用方自己处理（如冲突横幅）。 */
+      /** 所有面板写入共用：busy 标记 + 失败进错误横幅；ignore 命中的错误由调用方自己处理（如冲突横幅）。 */
       const guarded = async (work, ignore) => {
         setBusy(true);
         try {
@@ -563,14 +683,14 @@ window.__ModuleLoader__.load({
 
       let content;
       if (state.phase === 'loading') {
-        content = React.createElement('p', { style: { fontSize: 13, color: T.label2, padding: 12 } }, t.loading);
+        content = React.createElement('p', { style: { fontSize: 13, color: T.label2, padding: 12, margin: 0 } }, t.loading);
       } else if (state.none) {
         content = React.createElement(CreateProject, { t, busy, create: (dirName, title) => guarded(async () => {
-          setNotice({ kind: 'ok', text: await bridge.run({ a: 'init', dir: dirName, ...(title ? { title } : {}) }) });
-          load(true); // 状态文件刚被创建，不一定触发 watch，主动重读
+          await bridge.run({ a: 'init', dir: dirName, ...(title ? { title } : {}) });
+          await load(true); // 状态文件刚被创建，不一定触发 watch，主动重读
         }) });
       } else if (state.error) {
-        content = React.createElement('p', { style: { fontSize: 13, padding: 12, color: T.error } }, t.readFailed + state.error);
+        content = React.createElement('p', { style: { fontSize: 13, padding: 12, margin: 0, color: T.danger } }, t.readFailed + state.error);
       } else {
         const s = state.status;
         const story = s.story ?? {};
@@ -584,18 +704,27 @@ window.__ModuleLoader__.load({
         const hidden = (s.diagnosticsTruncated ?? 0) + Math.max(0, diagnostics.length - MAX_SHOWN_DIAGNOSTICS);
         const assetFiles = (kind) => s.assets?.[kind] ?? [];
         const sceneSet = new Set(s.scenes ?? []);
+        const chapterScenes = new Set(chapters.map((ch) => ch.scene || `${slug(ch.id)}.txt`));
+        // 没登记到大纲的场景文件：单独一块，保证每个脚本都能点进去
+        const otherScenes = (s.scenes ?? []).filter((scene) => !chapterScenes.has(scene));
+        const chapterTitle = (id) => chapters.find((c) => c.id === id)?.title || id;
         const updated = s.updatedAt ? new Date(s.updatedAt) : null;
 
-        const restartPreview = () => guarded(async () => { setNotice({ kind: 'ok', text: await bridge.run({ a: 'preview', dir, action: 'restart' }) }); setFrameKey((k) => k + 1); });
+        /** 预览动作：命令返回时 Host 已重写状态文件，立刻重读——不等 watch 流，顶栏按钮才会同步切到「运行中」。 */
+        const runPreview = (action) => guarded(async () => {
+          await bridge.run({ a: 'preview', dir, action });
+          setFrameKey((k) => k + 1);
+          await load(true);
+        });
         /** 打开脚本编辑：已有文件读原文，没有的用模板；chapterId 记住“这个场景还没登记到大纲”。 */
         const openScript = (scene, { jumpLine, chapterId, title } = {}) => guarded(async () => {
-          let content = t.template(title ?? scene);
+          let text = t.template(title ?? scene);
           if (sceneSet.has(scene)) {
             const read = await readText(files, sessionId, scenePath(dir, scene));
             if (read.error) throw new Error(read.error);
-            content = read.value;
+            text = read.value;
           }
-          setTarget({ scene, content, saved: content, hash: hashText(content), conflict: false, jumpLine, chapterId: chapterId ?? null });
+          setTarget({ scene, content: text, saved: text, hash: hashText(text), conflict: false, jumpLine, chapterId: chapterId ?? null });
           setView('script');
         });
         const openChapter = (ch) => openScript(ch.scene || `${slug(ch.id)}.txt`, { chapterId: ch.scene ? null : ch.id, title: ch.title || ch.id });
@@ -604,27 +733,27 @@ window.__ModuleLoader__.load({
         const saveScript = (force) => guarded(async () => {
           if (!target) return;
           try {
-            let text = await bridge.run({ a: 'write', dir, scene: target.scene, content: target.content, ...(force ? {} : { expectedHash: target.hash }) });
+            await bridge.run({ a: 'write', dir, scene: target.scene, content: target.content, ...(force ? {} : { expectedHash: target.hash }) });
             // 章节还没登记场景文件时，首次保存顺手补进大纲
-            if (target.chapterId) text += `\n${await bridge.run({ a: 'story', dir, patch: { chapters: chapters.map((c) => (c.id === target.chapterId ? { ...c, scene: target.scene } : c)) } })}`;
+            if (target.chapterId) await bridge.run({ a: 'story', dir, patch: { chapters: chapters.map((c) => (c.id === target.chapterId ? { ...c, scene: target.scene } : c)) } });
             setTarget((cur) => (cur ? { ...cur, saved: cur.content, hash: hashText(cur.content), conflict: false, chapterId: null } : cur));
-            setNotice({ kind: 'ok', text });
             setFrameKey((k) => k + 1);
+            await load(true);
           } catch (error) {
             if (CONFLICT.test(error.message)) setTarget((cur) => (cur ? { ...cur, conflict: true } : cur));
             throw error;
           }
         }, CONFLICT);
         const importAssets = (kind, fileList, replace) => guarded(async () => {
-          const lines = [];
           for (const blob of fileList) {
             const text = await bridge.run({ a: 'asset', dir, kind, ...(replace ? { replace } : {}) }, [blob]);
             // Host 不覆盖同名文件；用户确认后再提交一次覆盖。替换（replace）由 Host 强制覆盖，路径不变
             const kept = text.match(/^Kept existing game\/(\S+)/);
-            lines.push(kept && window.confirm(t.overwriteAsk(kept[1])) ? await bridge.run({ a: 'asset', dir, kind, overwrite: true }, [blob]) : text);
+            if (kept && window.confirm(t.overwriteAsk(kept[1]))) await bridge.run({ a: 'asset', dir, kind, overwrite: true }, [blob]);
           }
-          setNotice({ kind: 'ok', text: lines.join('\n') });
+          await load(true);
         });
+        const deleteAsset = (kind, rel) => { if (window.confirm(t.deleteAsk(rel))) guarded(async () => { await bridge.run({ a: 'asset', dir, kind, delete: rel }); await load(true); }); };
         const popOut = () => {
           if (!sidebarRight || !tabInfo?.tab?.id) return;
           const w = Math.min(1360, window.innerWidth - 80);
@@ -632,61 +761,86 @@ window.__ModuleLoader__.load({
           sidebarRight.float(tabInfo.tab.id, { x: Math.max(0, (window.innerWidth - w) / 2), y: Math.max(0, (window.innerHeight - h) / 2), width: w, height: h });
         };
         const dockBack = () => { if (sidebarRight && tabInfo?.panel?.id) sidebarRight.dock(tabInfo.panel.id); };
+        /** 顶栏页签：大纲 → 打开编辑器（重新取一份 story）；总览 → 关掉二级视图，脚本有未保存修改先确认。 */
+        const switchTab = (key) => {
+          if (key === 'outline') { setOutlineKey((k) => k + 1); setView('outline'); return; }
+          if (view === 'script' && target && target.content !== target.saved && !window.confirm(t.unsaved)) return;
+          setView('overview');
+          setTarget(null);
+        };
 
-        const toolbar = React.createElement('div', { style: { ...style.row, minHeight: 38, borderBottom: `1px solid ${T.border}`, marginBottom: 10 } },
-          React.createElement('div', { style: { flex: 1, minWidth: 0 } },
-            React.createElement('strong', { style: { fontSize: 14, display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, s.title),
-            React.createElement('code', { style: { ...style.code, display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, dir)),
-          busy ? React.createElement('span', { style: { fontSize: 11, color: T.label2 } }, t.busy)
-            : updating && React.createElement('span', { style: { fontSize: 11, color: T.label2 } }, t.updating),
-          errors > 0 && React.createElement('span', { role: 'alert', style: { fontSize: 12, color: T.error, fontWeight: 600 } }, `${errors} ${t.needsFix}`),
-          React.createElement(IconButton, { label: t.refresh, onClick: () => load(true) }, ICONS.refresh));
+        // ── 顶栏：项目 / Lint 胶囊 / 预览控制 / 页签 / 刷新，窄栏自动换行 ──────────────────────
+        const previewControls = s.preview
+          ? React.createElement('span', { style: style.row },
+              React.createElement('a', { href: s.preview, target: '_blank', rel: 'noopener noreferrer',
+                title: [s.previewRuntime && `WebGAL ${s.previewRuntime}`, s.preview, t.openPreview].filter(Boolean).join(' · '),
+                style: { display: 'inline-flex', alignItems: 'center', gap: 5, height: 26, padding: '0 8px', borderRadius: 8, border: `1px solid ${T.border}`, background: T.card, color: T.label1, fontSize: 12, textDecoration: 'none', whiteSpace: 'nowrap', flex: 'none' } },
+                React.createElement('span', { 'aria-hidden': true, style: { width: 8, height: 8, borderRadius: '50%', background: T.ok, flex: 'none' } }),
+                `:${new URL(s.preview).port}`),
+              React.createElement(IconButton, { label: t.stopPreview, onClick: () => runPreview('stop') }, ICONS.stop))
+          : React.createElement(Button, { disabled: busy, onClick: () => runPreview('start') }, ICONS.play, ' ', t.startPreview);
+        const topBar = React.createElement('div', { style: { ...BAR, flexWrap: 'wrap', rowGap: 6 } },
+          React.createElement('div', { style: { flex: '1 1 140px', minWidth: 0 } },
+            React.createElement('strong', { title: s.title, style: { fontSize: 13, display: 'block', ...style.ellipsis } }, s.title),
+            Code(dir, { display: 'block' })),
+          React.createElement(LintPill, { errors, warnings, t }),
+          previewControls,
+          React.createElement(Tabs, { view, t, onTab: switchTab }),
+          busy ? React.createElement('span', { style: { fontSize: 11, color: T.label2, flex: 'none' } }, t.busy) : null,
+          React.createElement(IconButton, { label: updated ? `${t.refresh} · ${updating ? t.updating : `${t.lastUpdated} ${updated.toLocaleTimeString()}`}` : t.refresh, className: updating ? 'webgal-spin' : undefined, onClick: () => load(true) }, ICONS.refresh));
 
-        const preview = s.preview
-          ? React.createElement(Section, { title: 'WebGAL', actions: React.createElement('div', { style: style.row },
-              React.createElement(IconButton, { label: t.reloadFrame, onClick: () => setFrameKey((k) => k + 1) }, ICONS.restart),
+        // ── 概览区块 ─────────────────────────────────────────────────────────────────
+        const previewCard = s.preview
+          ? React.createElement(Card, { title: s.previewRuntime ? `WebGAL ${s.previewRuntime}` : 'WebGAL', actions: React.createElement('div', { style: style.row },
+              React.createElement(IconButton, { label: t.reloadFrame, onClick: () => setFrameKey((k) => k + 1) }, ICONS.refresh),
+              React.createElement(IconButton, { label: t.restartPreview, onClick: () => runPreview('restart') }, ICONS.restart),
               tabInfo?.panel?.isFloating
                 ? React.createElement(IconButton, { label: t.dockBack, onClick: dockBack }, ICONS.dock)
                 : React.createElement(IconButton, { label: t.popOut, onClick: popOut, disabled: !sidebarRight }, ICONS.popOut),
-              React.createElement(IconButton, { label: t.restartPreview, onClick: restartPreview }, ICONS.restart),
-              React.createElement(IconButton, { label: t.stopPreview, onClick: () => guarded(async () => setNotice({ kind: 'ok', text: await bridge.run({ a: 'preview', dir, action: 'stop' }) })) }, ICONS.stop),
               React.createElement('a', { href: s.preview, target: '_blank', rel: 'noopener noreferrer', title: t.openPreview, 'aria-label': t.openPreview,
-                style: { color: 'inherit', display: 'inline-flex', width: 28, height: 28, alignItems: 'center', justifyContent: 'center', borderRadius: 6, flex: 'none' },
-                onMouseEnter: (e) => { e.currentTarget.style.background = T.hover; }, onMouseLeave: (e) => { e.currentTarget.style.background = 'transparent'; } }, ICONS.external)) },
+                style: { ...ICON_BUTTON, color: 'inherit', textDecoration: 'none' }, onMouseEnter: (e) => { e.currentTarget.style.background = T.hover; }, onMouseLeave: (e) => { e.currentTarget.style.background = 'transparent'; } }, ICONS.external)) },
             React.createElement(GameFrame, { url: s.preview, reloadKey: frameKey }),
             width > 0 && width < 720 && !tabInfo?.panel?.isFloating && React.createElement('p', { style: { margin: '6px 0 0', fontSize: 11, color: T.label2 } }, t.narrowHint))
-          : React.createElement('p', { style: { margin: '0 0 16px', ...style.row } },
-              React.createElement(Button, { primary: true, disabled: busy, onClick: () => guarded(async () => { setNotice({ kind: 'ok', text: await bridge.run({ a: 'preview', dir, action: 'start' }) }); setFrameKey((k) => k + 1); }) }, t.startPreview),
-              React.createElement('span', { style: { fontSize: 12, color: T.label2 } }, t.noPreview));
-
-        const diagnosticsSection = React.createElement(Section, { title: `${t.diagnostics} · ${errors} ${t.errors}, ${warnings} ${t.warnings}` },
-          diagnostics.length === 0 ? React.createElement('span', { style: style.muted }, t.clean)
-            : React.createElement('div', null,
+          : null;
+        const diagnosticsCard = diagnostics.length > 0
+          ? React.createElement(Card, { title: `${t.diagnostics} · ${errors} ${t.errors}, ${warnings} ${t.warnings}` },
               diagnostics.slice(0, MAX_SHOWN_DIAGNOSTICS).map((d, i) => React.createElement(Diagnostic, { key: i, d, t, onOpen: (diag) => openScript(diag.file, { jumpLine: diag.line }) })),
-              hidden > 0 && React.createElement('div', { style: { fontSize: 12, color: T.label2, padding: '6px 0' } }, t.more(hidden))));
-
-        const chapterButton = (label, scene, onClick) => React.createElement('button', { type: 'button', title: t.openScene(scene), onClick,
-          style: { flex: 1, minWidth: 0, textAlign: 'left', padding: 0, border: 'none', background: 'transparent', color: 'inherit', font: 'inherit', cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, label);
-        const overview = React.createElement(React.Fragment, null,
-          React.createElement(Section, { title: `${t.chapters} · ${(s.scenes ?? []).length} ${t.scenes}`,
-            actions: React.createElement(Button, { onClick: () => { setOutlineKey((k) => k + 1); setView('outline'); } }, ICONS.edit, ' ', t.editOutline) },
-            chapters.length === 0 ? React.createElement('span', { style: style.muted }, t.noOutline)
-              : React.createElement('ul', { style: style.ul }, chapters.map((ch) => {
-                const scene = ch.scene || `${slug(ch.id)}.txt`;
-                return React.createElement('li', { key: ch.id, style: { marginBottom: 8 } },
+              hidden > 0 && React.createElement('div', { style: { fontSize: 12, color: T.label2, padding: '6px 8px' } }, t.more(hidden)))
+          : null;
+        const chapterRows = chapters.length === 0
+          ? React.createElement('span', { style: style.muted }, t.noOutline)
+          : chapters.map((ch) => {
+              const scene = ch.scene || `${slug(ch.id)}.txt`;
+              const branches = (ch.branches ?? []).map((b) => Chip(`${b.label || b.to} → ${chapterTitle(b.to)}`));
+              return React.createElement(Row, { key: ch.id, title: t.openScene(scene), onClick: () => openChapter(ch), trailing: '→', style: { alignItems: 'flex-start' } },
+                React.createElement('div', { style: { flex: 1, minWidth: 0 } },
                   React.createElement('div', { style: style.row },
-                    chapterButton(React.createElement(React.Fragment, null, React.createElement('strong', null, ch.title || ch.id), ' ', React.createElement('code', { style: style.code }, scene)), scene, () => openChapter(ch)),
-                    !sceneSet.has(scene) && React.createElement('span', { style: { fontSize: 11, color: T.warn } }, t.unwritten)),
+                    React.createElement('strong', { style: { color: T.accent, ...style.ellipsis } }, ch.title || ch.id),
+                    Code(scene),
+                    !sceneSet.has(scene) && Tag(t.unwritten, T.warn)),
                   ch.summary && React.createElement('div', { style: { color: T.label2, fontSize: 12, marginTop: 2 } }, ch.summary),
-                  (ch.branches ?? []).length > 0 && React.createElement('div', { style: { fontSize: 11, color: T.label2, marginTop: 2 } },
-                    `${t.branch}: ${ch.branches.map((b) => `${b.label ?? b.to}→${b.to}`).join(', ')}`));
-              }))),
-          React.createElement(Section, { title: `${t.characters} · ${characters.length}` },
-            characters.length === 0 ? React.createElement('span', { style: style.muted }, '—')
-              : React.createElement('ul', { style: style.ul }, characters.map((c) => React.createElement('li', { key: c.id }, c.name || c.id, c.role && React.createElement('span', { style: style.muted }, ` — ${c.role}`), c.figure && React.createElement('span', { style: style.muted }, ` [${c.figure}]`))))),
-          React.createElement(Section, { title: t.assets },
-            React.createElement('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8 } },
-              ASSET_KINDS.map((kind) => React.createElement(AssetZone, { key: kind, kind, files: assetFiles(kind), sources: s.assetSources ?? {}, accept: ACCEPT[kind], busy, t, onImport: importAssets })))));
+                  branches.length > 0 && React.createElement('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 } }, branches)));
+            });
+        const otherCard = otherScenes.length > 0
+          ? React.createElement(Card, { title: `${t.otherScenes} · ${otherScenes.length}` },
+              otherScenes.map((scene) => React.createElement(Row, { key: scene, title: t.openScene(scene), onClick: () => openScript(scene), trailing: '→' },
+                Code(scene, { color: T.accent }))))
+          : null;
+        const characterRows = characters.length === 0
+          ? React.createElement('span', { style: style.muted }, '—')
+          : characters.map((c) => React.createElement(Row, { key: c.id },
+              React.createElement('strong', { style: { ...style.ellipsis, flex: 'none' } }, c.name || c.id),
+              c.name ? Code(c.id) : null,
+              c.role && React.createElement('span', { style: { ...style.muted, ...style.ellipsis } }, c.role),
+              React.createElement('span', { style: { flex: 1 } }),
+              c.figure && (assetUrl(s.preview, c.figure)
+                ? React.createElement('img', { src: assetUrl(s.preview, c.figure), alt: '', loading: 'lazy', style: { ...THUMB, width: 24, height: 24, borderRadius: 4 } })
+                : Code(c.figure))));
+        const chapterCard = React.createElement(Card, { title: `${t.chapters} · ${chapters.length}` }, chapterRows);
+        const characterCard = React.createElement(Card, { title: `${t.characters} · ${characters.length}` }, characterRows);
+        const assetsCard = React.createElement(Card, { title: t.assets },
+          React.createElement('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8 } },
+            ASSET_KINDS.map((kind) => React.createElement(AssetZone, { key: kind, kind, files: assetFiles(kind), sources: s.assetSources ?? {}, accept: ACCEPT[kind], busy, t, baseUrl: s.preview, onImport: importAssets, onDelete: (rel) => deleteAsset(kind, rel) }))));
 
         const body = view === 'script' && target
           ? React.createElement(ScriptEditor, { t, target, setTarget, diagnostics, busy, onSave: saveScript,
@@ -695,24 +849,27 @@ window.__ModuleLoader__.load({
                 if (read.error) throw new Error(read.error);
                 setTarget((cur) => (cur ? { ...cur, content: read.value, saved: read.value, hash: hashText(read.value), conflict: false } : cur));
               }),
-              onClose: () => { setView('overview'); setTarget(null); } })
+              onClose: () => switchTab('overview') })
           : view === 'outline'
-            ? React.createElement(OutlineEditor, { key: outlineKey, t, story, busy, onClose: () => setView('overview'),
-                onSave: (patch, expectedHash) => guarded(async () => { setNotice({ kind: 'ok', text: await bridge.run({ a: 'story', dir, patch, expectedHash }) }); setView('overview'); load(true); }) })
-            : overview;
+            ? React.createElement(OutlineEditor, { key: outlineKey, t, story, figures: assetFiles('figure'), busy, onClose: () => switchTab('overview'),
+                onSave: (patch, expectedHash) => guarded(async () => { await bridge.run({ a: 'story', dir, patch, expectedHash }); setView('overview'); await load(true); }) })
+            : null;
 
-        // 宽容器（弹出横屏/全屏）且在概览：游戏帧 + 诊断居左，其余居右；其他情况单列
+        // 宽容器（弹出横屏/全屏）且在概览：游戏帧 + 诊断居左，其余居右；其他情况单列。二级视图只渲染自己的吸顶栏。
         const wide = width >= WIDE_WIDTH && view === 'overview';
-        content = React.createElement(React.Fragment, null,
-          toolbar,
-          React.createElement(Notice, { notice, t, onDismiss: () => setNotice(null) }),
-          React.createElement('div', { style: wide ? { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 400px', gap: 20, alignItems: 'start' } : undefined },
-            React.createElement('div', { style: { minWidth: 0 } }, preview, diagnosticsSection),
-            React.createElement('div', { style: { minWidth: 0 } }, wide ? overview : body)),
-          updated && React.createElement('div', { style: { fontSize: 11, color: T.label3, marginTop: 4 } }, `${t.lastUpdated} ${updated.toLocaleTimeString()}`));
+        content = body
+          ? body
+          : React.createElement(React.Fragment, null,
+              topBar,
+              React.createElement(ErrorBanner, { notice, t, onDismiss: () => setNotice(null) }),
+              React.createElement('div', { style: wide ? { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 400px', gap: 10, alignItems: 'start' } : undefined },
+                React.createElement('div', { style: { minWidth: 0 } }, previewCard, diagnosticsCard),
+                React.createElement('div', { style: { minWidth: 0 } }, chapterCard, otherCard, characterCard, assetsCard)));
       }
 
-      return React.createElement('div', { ref: rootRef, style: { padding: '4px 12px 12px', fontSize: 13, lineHeight: 1.5, minWidth: 0 } }, content);
+      // 刷新中的旋转动画：inline style 写不了 @keyframes，整个面板只挂这一条
+      const KEYFRAMES = React.createElement('style', { key: 'webgal-style' }, '@keyframes webgal-spin{to{transform:rotate(360deg)}}.webgal-spin{animation:webgal-spin 1s linear infinite}');
+      return React.createElement('div', { ref: rootRef, style: { padding: 12, fontSize: 13, lineHeight: 1.5, minWidth: 0, background: T.canvas, borderRadius: 12 } }, KEYFRAMES, content);
     }
 
     return {

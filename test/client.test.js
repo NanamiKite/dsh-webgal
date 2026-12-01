@@ -57,8 +57,8 @@ test('apply registers a webgal tab type with a guide entry and a keyed pane body
   assert.equal(type.id, '@local/dsh-webgal');
   assert.equal(type.kind, 'webgal');
   assert.equal(type.priority, 'extension');
-  assert.equal(type.title(), 'WebGAL 工程', 'zh locale');
-  assert.equal(type.guide[0].title(), 'WebGAL 工程');
+  assert.equal(type.title(), 'WebGAL', 'tab title is the bare name so the tab strip never truncates it');
+  assert.equal(type.guide[0].title(), 'WebGAL 工程', 'the guide entry keeps the descriptive name');
 
   assert.deepEqual(calls.slotInjects, ['sidebar.right.pane.tab']);
   assert.equal(calls.slotRegisters.length, 1);
@@ -89,39 +89,77 @@ test('the panel renders localized loading and no-project states through React', 
   assert.match(renderToStaticMarkup(React.createElement(Panel, { ...props, locale: 'en' })), /Reading project status/);
 });
 
-test('a loaded project renders the overview: preview frame, chapters, diagnostics, asset zones and pop-out', () => {
-  const status = {
-    title: '爱素糖', story: { title: '爱素糖', characters: [{ id: 'soyo', name: '祥子' }], chapters: [{ id: 'ch1', title: '放学后', scene: 'chapter1.txt', branches: [{ label: '去天台', to: 'ch2' }] }, { id: 'ch2', title: '文化祭', scene: '' }] },
-    scenes: ['chapter1.txt', 'start.txt'], assets: { background: ['sunset_sky.jpg'], scene: ['chapter1.txt', 'start.txt'] }, assetSources: { 'background/sunset_sky.jpg': 'placeholder' },
-    diagnostics: [{ file: 'chapter1.txt', line: 3, severity: 'error', code: 'ASSET_NOT_FOUND', message: 'missing' }], diagnosticsTruncated: 0,
-    summary: { files: 2, errors: 1, warnings: 0 }, preview: 'http://127.0.0.1:7904/', updatedAt: '2026-12-01T00:00:00.000Z',
-  };
-  const html = renderLoaded(status, { 0: { status, path: 'examples/ansugar/.webgal-status.json' } });
+const RUNNING = {
+  title: '爱素糖', story: { title: '爱素糖', characters: [{ id: 'soyo', name: '祥子' }], chapters: [{ id: 'ch1', title: '放学后', scene: 'chapter1.txt', branches: [{ label: '去天台', to: 'ch2' }] }, { id: 'ch2', title: '文化祭', scene: '' }] },
+  scenes: ['chapter1.txt', 'start.txt'], assets: { background: ['sunset_sky.jpg'], scene: ['chapter1.txt', 'start.txt'] }, assetSources: { 'background/sunset_sky.jpg': 'placeholder' },
+  diagnostics: [{ file: 'chapter1.txt', line: 3, severity: 'error', code: 'ASSET_NOT_FOUND', message: 'missing' }], diagnosticsTruncated: 0,
+  summary: { files: 2, errors: 1, warnings: 0 }, preview: 'http://127.0.0.1:7904/', previewRuntime: '4.6.7', updatedAt: '2026-12-01T00:00:00.000Z',
+};
+
+test('the overview shows one compact top bar: lint pill, running preview as ● :port + stop, tabs, refresh', () => {
+  const html = renderLoaded(RUNNING, { 0: { status: RUNNING, path: 'examples/ansugar/.webgal-status.json' } });
+  assert.match(html, /title="1 个错误, 0 个警告"[^>]*><span[^>]*><svg[^>]*>.*?<\/svg>1<\/span>/, 'lint pill shows the error count');
+  assert.match(html, /<a href="http:\/\/127\.0\.0\.1:7904\/"[^>]*title="WebGAL 4\.6\.7 · http:\/\/127\.0\.0\.1:7904\/ · 在浏览器打开"[^>]*><span[^>]*><\/span>:7904<\/a>/,
+    'a running preview is a ● :port link that opens a new tab; version and url live in its tooltip');
+  assert.match(html, /title="停止预览"/, 'and a stop button');
+  assert.doesNotMatch(html, /启动预览/, 'no start button while the preview runs');
+  assert.match(html, /role="tablist"/);
+  assert.match(html, /role="tab"[^>]*aria-selected="true"[^>]*>总览</, 'overview is the selected tab');
+  assert.match(html, /role="tab"[^>]*aria-selected="false"[^>]*>大纲</);
+  assert.match(html, /position:sticky/, 'the top bar sticks');
+  assert.match(html, /title="刷新 · 最后更新 /, 'the snapshot time lives in the refresh tooltip');
+  assert.doesNotMatch(html, />最后更新/, 'no footer timestamp');
+});
+
+test('the overview renders the game frame, diagnostics, chapter rows, orphan scenes, characters and asset zones', () => {
+  const html = renderLoaded(RUNNING, { 0: { status: RUNNING, path: 'examples/ansugar/.webgal-status.json' } });
   assert.match(html, /<iframe[^>]+src="http:\/\/127\.0\.0\.1:7904\/"[^>]+aspect-ratio:16 ?\/ ?9/, 'game frame is embedded at 16:9');
   assert.match(html, /弹出横屏窗口/);
-  assert.match(html, /放学后/, 'chapter titles render');
-  assert.match(html, /title="打开脚本 ch2\.txt"[^>]*><strong>文化祭/, 'a chapter without a scene falls back to <id>.txt');
-  assert.match(html, /未写/, 'and is marked unwritten');
-  assert.match(html, /去天台→ch2/, 'branches render');
   assert.match(html, /chapter1\.txt:3/, 'diagnostics render with file:line');
-  assert.match(html, /background/, 'asset zones render');
+  assert.match(html, /title="打开脚本 chapter1\.txt"[\s\S]*?<strong[^>]*>放学后/, 'chapter rows open the script editor');
+  assert.match(html, /title="打开脚本 ch2\.txt"[\s\S]*?<strong[^>]*>文化祭/, 'a chapter without a scene falls back to <id>.txt');
+  assert.match(html, /未写/, 'and is marked unwritten');
+  assert.match(html, /去天台 → 文化祭/, 'branches render as chips that name the target chapter');
+  assert.doesNotMatch(html, /<li/, 'lists are row cards, not bullets');
+  // 没登记到大纲的场景文件（start.txt）单独一块，照样能点进脚本编辑
+  assert.match(html, /其他场景 · 1/);
+  assert.match(html, /title="打开脚本 start\.txt"[\s\S]*?<code[^>]*>start\.txt</);
+  // 资源区：空的分类居中一句拖拽提示；有文件的分类只在标题栏给一个 +，条目是替换目标
+  assert.equal((html.match(/拖到这里，或点击选择文件/g) ?? []).length, 3, 'one drag hint per empty kind only');
+  assert.match(html, /title="添加文件 · background"/);
   assert.match(html, /sunset_sky\.jpg/);
-  assert.match(html, />占位</, 'placeholder assets carry a badge');
+  assert.match(html, />占位</, 'placeholder assets carry an amber badge');
   assert.match(html, /title="拖到这里替换: background\/sunset_sky\.jpg"/, 'existing assets are drop targets for same-name replacement');
-  assert.match(html, /1 个错误需要修复/);
+  assert.match(html, /src="http:\/\/127\.0\.0\.1:7904\/game\/background\/sunset_sky\.jpg"/, 'image assets show a thumbnail served by the preview');
   assert.doesNotMatch(html, /grid-template-columns/, 'narrow container stays single-column (width unmeasured)');
 });
 
-test('the outline editor renders every story field and the script editor shows the dirty state and per-file diagnostics', () => {
+test('without a running preview the top bar offers start, thumbnails and audio fall back to disabled placeholders', () => {
+  const status = { ...RUNNING, preview: null, previewRuntime: null, summary: { files: 2, errors: 0, warnings: 1 }, assets: { ...RUNNING.assets, bgm: ['summer.mp3'] }, diagnostics: [], updatedAt: null };
+  const html = renderLoaded(status, { 0: { status, path: 'examples/ansugar/.webgal-status.json' } });
+  assert.match(html, /启动预览/);
+  assert.match(html, /<svg[^>]*>.*?M3 8\.5l3 3 7-7.*?<\/svg>0<\/span>/, 'zero errors render as a green ✓ 0');
+  assert.match(html, /title="0 个错误, 1 个警告"[^>]*><span[^>]*><svg.*?<\/svg>0<\/span><span[^>]*><svg.*?<\/svg>1<\/span>/, 'warnings ride along in amber');
+  assert.match(html, /title="启动预览后可用"[^>]*disabled=""/, 'audio and thumbnails wait for the preview server');
+  assert.doesNotMatch(html, /诊断 · /, 'no diagnostics card when there is nothing to report');
+  assert.doesNotMatch(html, /title="刷新 · /, 'refresh tooltip has no timestamp before the first snapshot');
+});
+
+test('the outline editor renders every story field on two-row character cards and the script editor shows the dirty state and per-file diagnostics', () => {
   const status = {
     title: 'T', story: { title: 'T', premise: 'P', notes: 'N', characters: [{ id: 'soyo', name: '祥子', role: '主角', figure: 'figure/soyo.png' }], chapters: [{ id: 'ch1', title: '放学后', scene: 'chapter1.txt', summary: 'S', branches: [{ label: '去天台', to: 'ch2' }] }, { id: 'ch2' }] },
-    scenes: ['chapter1.txt'], assets: {}, diagnostics: [{ file: 'chapter1.txt', line: 2, severity: 'warning', code: 'ORPHAN_SCENE', message: 'orphan' }],
-    diagnosticsTruncated: 0, summary: { files: 1, errors: 0, warnings: 1 }, preview: null, updatedAt: null,
+    scenes: ['chapter1.txt'], assets: { figure: ['soyo.png', 'other.png'] }, diagnostics: [{ file: 'chapter1.txt', line: 2, severity: 'warning', code: 'ORPHAN_SCENE', message: 'orphan' }],
+    diagnosticsTruncated: 0, summary: { files: 1, errors: 0, warnings: 1 }, preview: 'http://127.0.0.1:7904/', updatedAt: null,
   };
   const outline = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'outline' });
   assert.match(outline, /编辑大纲/);
   for (const text of ['故事前提', '设定笔记', '添加人物', '添加章节', 'figure\/soyo\.png', '去天台', '— 去向 —', '<option value="ch2" selected="">ch2</option>']) assert.match(outline, new RegExp(text), text);
-  assert.match(outline, /启动预览/, 'preview can be started from any view');
+  assert.match(outline, /<datalist id="webgal-figures"><option value="figure\/soyo\.png"><\/option><option value="figure\/other\.png"><\/option><\/datalist>/, 'figure/ files feed the 立绘 dropdown');
+  assert.match(outline, /list="webgal-figures"[^>]*value="figure\/soyo\.png"/, 'and the field still accepts a hand-typed value');
+  assert.match(outline, /定位<\/span><input[^>]*value="主角"/, 'role gets its own full-width row');
+  assert.match(outline, /简介<\/span><textarea/, 'chapter summary textarea carries a label');
+  assert.match(outline, /position:sticky/, 'the back / cancel / save bar sticks');
+  assert.doesNotMatch(outline, /启动预览|停止预览|诊断 · |资源/, 'secondary views hide preview, diagnostics and assets');
 
   const script = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content: 'WebGAL:Hi;\n', saved: 'WebGAL:Hi;\njumpLabel:end;\n', jumpLine: 2, chapterId: null } });
   assert.match(script, /脚本编辑/);
@@ -130,6 +168,7 @@ test('the outline editor renders every story field and the script editor shows t
   assert.match(script, /chapter1\.txt:2/, 'diagnostics filtered to the open scene');
   assert.match(script, /Ctrl\+S/, 'save hint');
   assert.doesNotMatch(script, /Agent 改了这个文件/, 'no conflict banner without a conflict');
+  assert.doesNotMatch(script, /启动预览|停止预览/, 'the script editor shows only its own bar, editor and diagnostics');
 
   const conflict = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content: 'WebGAL:mine;\n', saved: 'WebGAL:Hi;\n', hash: 'x', conflict: true } });
   assert.match(conflict, /Agent 改了这个文件/);
@@ -177,16 +216,21 @@ test('subscribeChanges stops the follower through a bound dispose and survives a
   assert.doesNotThrow(() => mod.subscribeChanges({ changes: async () => { throw new Error('no watch'); } }, 's', () => {})());
 });
 
-test('static review guards: theme tokens exist, two-column grid only in the wide branch, write channel shapes', () => {  const src = readFileSync(SOURCE, 'utf8');
-  // 只用宿主 design-platform.css / Theme inspect 里真实存在的 token（已逐一核实），不再有 danger/warning/accent 等不存在的名字
-  const used = [...new Set([...src.matchAll(/var\((--dsw-alias-[a-z0-9-]+)\)/g)].map((m) => m[1]))];
-  for (const token of used) assert.ok(/--dsw-alias-(state-error-primary|state-warn-label|state-warn-primary|button-primary-fill|button-primary-hover|label-on-color|label-primary|bg-layer-1|border-l2|label-secondary|label-tertiary|interactive-bg-hover)$/.test(token), `unexpected token ${token}`);
+test('static review guards: theme tokens exist, one grid only in the wide branch, four semantic colors, state sync without banners', () => {
+  const src = readFileSync(SOURCE, 'utf8');
+  // 只用宿主 design-platform.css / Theme inspect 里真实存在的 token（已逐一核实），fallback 是浅色设计稿值
+  const used = [...new Set([...src.matchAll(/var\((--dsw-alias-[a-z0-9-]+)(?:,[^)]*)?\)/g)].map((m) => m[1]))];
+  assert.ok(used.length >= 10);
+  for (const token of used) assert.ok(/--dsw-alias-(state-error-primary|state-success-primary|state-warn-primary|button-primary-hover|label-on-color|label-primary|label-secondary|label-tertiary|bg-layer-1|bg-layer-2|border-l2|brand-primary|interactive-bg-hover)$/.test(token), `unexpected token ${token}`);
   assert.ok(!/--dsw-alias-color-/.test(src), 'no made-up --dsw-alias-color-* names');
-  // 对比度：输入框与次级按钮用 layer-1 填充和 border-l2，不再透明贴底
-  assert.match(src, /field: \{.*background: T\.layer1/);
-  assert.match(src, /textarea: \{.*background: T\.layer1/);
-  assert.match(src, /const fill = primary \? T\.primaryFill : T\.layer1/);
-  assert.equal(src.split('\n').filter((l) => l.includes('T.label3')).length, 1, 'tertiary label only on the footer timestamp');
+  assert.ok(!/#[0-9a-fA-F]{3,8}\)/.test(src.replace(/var\([^)]*\)/g, '')), 'every hex lives in a var() fallback; no hard-coded colors outside the palette');
+  // 画布 / 卡片：输入框和次级按钮用卡片底色 + border-l2
+  assert.match(src, /field: \{.*background: T\.card/);
+  assert.match(src, /textarea: \{.*background: T\.card/);
+  assert.match(src, /const fill = primary \? T\.accent : T\.card/);
+  assert.match(src, /canvas: 'var\(--dsw-alias-bg-layer-2/);
+  assert.match(src, /card: 'var\(--dsw-alias-bg-layer-1/);
+  assert.equal(src.split('\n').filter((l) => l.includes('T.label3')).length, 2, 'tertiary label only on idle trash icons and the image placeholder');
   // 单列是默认布局；唯一的 grid 出现在“宽容器且在概览”的分支里
   const grids = src.split('\n').filter((line) => /gridTemplateColumns/.test(line));
   assert.equal(grids.length, 1);
@@ -197,8 +241,13 @@ test('static review guards: theme tokens exist, two-column grid only in the wide
   assert.match(src, /respectGitignore: false/, 'status file is found even when gitignored');
   assert.match(src, /excludedPaths: \[\]/, 'search request carries every required wire field');
   assert.match(src, /mode: 'no-cors'/, 'preview liveness probe does not trip CORS');
+  // 状态同步：预览 / 保存 / 导入都在命令返回后主动重读快照，不等 watch 流；成功不再弹横幅
+  assert.match(src, /const runPreview = [\s\S]*?await load\(true\);/, 'preview actions reload the status themselves');
+  assert.ok(!/setNotice\(\{ kind: 'ok'/.test(src), 'successes never render a banner');
+  for (const removed of ['noPreview', 'clean:', 'noticeOk', 'needsFix']) assert.ok(!src.includes(removed), `${removed} copy removed`);
   // 写入通道：命令行 + 文件回执附件（dsh-commands CommandSubmitAttachment 的 file 变体）
   assert.match(src, /`\/webgal \$\{JSON\.stringify\(req\)\}`/);
   assert.match(src, /\{ type: 'file', receiptId: uploaded\.value\.receiptId \}/);
   assert.match(src, /commands\.execute\(sessionId, /);
+  assert.match(src, /\{ a: 'asset', dir, kind, delete: rel \}/, 'asset deletion goes through the same command channel');
 });
