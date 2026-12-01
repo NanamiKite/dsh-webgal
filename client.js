@@ -56,6 +56,9 @@ window.__ModuleLoader__.load({
         error: '错误', warning: '警告',
         more: (n) => `还有 ${n} 条，完整列表见 Agent 输出。`,
         branch: '分支', unwritten: '未写', lastUpdated: '最后更新',
+        playFrom: '从此幕试玩', startFrom: (scene) => `从 ${scene} 开始`, reloadFromStart: '从头重新加载',
+        newChapter: '新建章节', newScene: '新建场景', sceneNameHint: '文件名，如 chapter3.txt', invalidSceneName: '文件名只能是字母、数字、_ 和 -，会自动补 .txt',
+        lines: (n) => `${n} 行`, emptyScene: '空',
         editOutline: '编辑大纲', back: '返回',
         noticeFail: '操作失败：', dismiss: '关闭',
         storyTitle: '标题', premise: '故事前提', notes: '设定笔记',
@@ -102,6 +105,9 @@ window.__ModuleLoader__.load({
         error: 'error', warning: 'warning',
         more: (n) => `${n} more; see the agent output for the full list.`,
         branch: 'Branch', unwritten: 'unwritten', lastUpdated: 'Updated',
+        playFrom: 'Play from this scene', startFrom: (scene) => `from ${scene}`, reloadFromStart: 'Reload from the start',
+        newChapter: 'New chapter', newScene: 'New scene', sceneNameHint: 'File name, e.g. chapter3.txt', invalidSceneName: 'Use letters, digits, _ and - only; ".txt" is added for you',
+        lines: (n) => `${n} lines`, emptyScene: 'empty',
         editOutline: 'Edit outline', back: 'Back',
         noticeFail: 'Operation failed: ', dismiss: 'Dismiss',
         storyTitle: 'Title', premise: 'Premise', notes: 'Notes',
@@ -393,16 +399,78 @@ window.__ModuleLoader__.load({
         children);
     }
 
-    /** 行卡片：hover 浅灰底；给了 onClick 就是可点的（role=button），trailing 是右侧的 → 提示，hover 时加深。 */
-    function Row({ onClick, title, style: extra, trailing, children }) {
+    /** 行卡片：hover 浅灰底；给了 onClick 就是可点的（role=button）。actions 默认隐藏、hover 浮现（▶ 从此幕试玩），
+     *  trailing 是右侧的 → 提示，hover 时加深；highlighted 用于被别处（分支胶囊）指向时高亮。 */
+    function Row({ onClick, title, style: extra, actions, trailing, highlighted, children }) {
       const [hover, setHover] = useState(false);
       const clickable = typeof onClick === 'function';
       return React.createElement('div', {
         ...(clickable ? { role: 'button', tabIndex: 0, onClick, onKeyDown: (e) => { if (e.key === 'Enter') onClick(); } } : {}),
         title, 'aria-label': clickable ? title : undefined,
         onMouseEnter: () => setHover(true), onMouseLeave: () => setHover(false),
-        style: { display: 'flex', alignItems: 'center', gap: 8, padding: '6px 8px', borderRadius: 8, cursor: clickable ? 'pointer' : 'default', minWidth: 0, background: hover ? T.hover : 'transparent', ...extra },
-      }, children, trailing && React.createElement('span', { 'aria-hidden': true, style: { color: T.accent, flex: 'none', opacity: hover ? 1 : 0.4, transition: 'opacity .12s' } }, trailing));
+        style: { display: 'flex', alignItems: 'center', gap: 8, padding: '6px 8px', borderRadius: 8, cursor: clickable ? 'pointer' : 'default', minWidth: 0,
+          background: hover || highlighted ? T.hover : 'transparent', ...(highlighted ? { boxShadow: `0 0 0 2px color-mix(in srgb, ${T.accent} 35%, transparent)` } : {}), ...extra },
+      }, children,
+      actions && React.createElement('span', { style: { display: 'inline-flex', gap: 2, flex: 'none', opacity: hover ? 1 : 0, pointerEvents: hover ? 'auto' : 'none', transition: 'opacity .12s' } }, actions),
+      trailing && React.createElement('span', { 'aria-hidden': true, style: { color: T.accent, flex: 'none', opacity: hover ? 1 : 0.4, transition: 'opacity .12s' } }, trailing));
+    }
+
+    /** 行内的快捷钮不能触发整行的点击。 */
+    const stopPropagation = (fn) => (e) => { e.stopPropagation(); fn(e); };
+
+    /** 分支胶囊：浅灰底主色字，hover 变主色实底；有 onClick 时点它打开目标章节（不冒泡），hover 时通知父级高亮目标行。 */
+    function ChipButton({ onClick, onEnter, onLeave, title, children }) {
+      const [hover, setHover] = useState(false);
+      return React.createElement('button', { type: 'button', title, disabled: !onClick,
+        onClick: onClick ? stopPropagation(onClick) : undefined,
+        onMouseEnter: () => { setHover(true); onEnter?.(); }, onMouseLeave: () => { setHover(false); onLeave?.(); },
+        style: { font: 'inherit', fontSize: 11, lineHeight: '18px', fontWeight: 500, color: hover && onClick ? T.onColor : T.accent, background: hover && onClick ? T.accent : T.row,
+          border: 'none', borderRadius: 999, padding: '0 8px', whiteSpace: 'nowrap', cursor: onClick ? 'pointer' : 'default' } }, children);
+    }
+
+    /** 语义色小圆点（Lint 健康度），说明放 title。 */
+    const Dot = (color, title) => React.createElement('span', { title, 'aria-label': title, style: { width: 6, height: 6, borderRadius: '50%', background: color, flex: 'none', display: 'inline-block' } });
+
+    /** 文件名旁的微反馈：极淡的「n 行」（空文件标「空」），有诊断时加红 / 橙圆点；无报错不加噪音。 */
+    function SceneMeta({ lines, issues, t }) {
+      return React.createElement(React.Fragment, null,
+        lines !== undefined && React.createElement('span', { style: { fontSize: 11, color: lines === 0 ? T.warn : T.label2, flex: 'none' } }, lines === 0 ? t.emptyScene : t.lines(lines)),
+        issues && (issues.errors > 0
+          ? Dot(T.danger, `${issues.errors} ${t.errors}, ${issues.warnings} ${t.warnings}`)
+          : issues.warnings > 0 ? Dot(T.warn, `0 ${t.errors}, ${issues.warnings} ${t.warnings}`) : null));
+    }
+
+    /** 「其他场景」卡片：行右侧有 hover 浮现的 ▶，标题栏的 + 展开一个行内表单，输入文件名即建空文件并进入编辑器。 */
+    function OtherScenesCard({ t, scenes, lines, issues, busy, onOpen, onPlay, onCreate }) {
+      const [creating, setCreating] = useState(false);
+      const [name, setName] = useState('');
+      const [invalid, setInvalid] = useState(false);
+      const submit = () => {
+        const file = normalizeSceneName(name);
+        if (!file) { setInvalid(true); return; }
+        setCreating(false);
+        setName('');
+        onCreate(file);
+      };
+      return React.createElement(Card, { title: `${t.otherScenes} · ${scenes.length}`, actions: React.createElement(IconButton, { label: t.newScene, onClick: () => { setCreating((v) => !v); setInvalid(false); } }, ICONS.plus) },
+        creating && React.createElement('div', { style: { ...style.row, marginBottom: 6 } },
+          React.createElement('input', { value: name, autoFocus: true, 'aria-label': t.newScene, placeholder: t.sceneNameHint, title: invalid ? t.invalidSceneName : undefined,
+            onChange: (e) => { setName(e.target.value); setInvalid(false); },
+            onKeyDown: (e) => { if (e.key === 'Enter') submit(); if (e.key === 'Escape') setCreating(false); },
+            style: { ...style.field, borderColor: invalid ? T.danger : undefined } }),
+          React.createElement(Button, { primary: true, disabled: busy || !name.trim(), onClick: submit }, t.create)),
+        scenes.length === 0 ? null : scenes.map((scene) => React.createElement(Row, { key: scene, title: t.openScene(scene), onClick: () => onOpen(scene), trailing: '→',
+          actions: React.createElement(IconButton, { label: t.playFrom, disabled: busy, onClick: stopPropagation(() => onPlay(scene)) }, ICONS.play) },
+          React.createElement('div', { style: { flex: 1, minWidth: 0, ...style.row } },
+            Code(scene, { color: T.accent }),
+            React.createElement(SceneMeta, { lines: lines?.[scene], issues: issues?.[scene], t })))));
+    }
+
+    /** 新建场景的文件名：空白转下划线，只留字母数字 _ - 和扩展名里的点，自动补 .txt；空串、带路径分隔符或以点开头的返回 null。 */
+    function normalizeSceneName(input) {
+      const cleaned = String(input ?? '').trim().replace(/\s+/g, '_').replace(/[^\p{L}\p{N}_\-.]+/gu, '');
+      if (!cleaned || cleaned.startsWith('.') || /[\\/]/.test(String(input))) return null;
+      return /\.txt$/i.test(cleaned) ? cleaned : `${cleaned}.txt`;
     }
 
     /**
@@ -578,8 +646,10 @@ window.__ModuleLoader__.load({
     }
 
     /** 大纲编辑：整个 story 作为一次 patch 提交（数组整体替换，与 webgal_story 的语义一致）。 */
-    function OutlineEditor({ t, story, figures, busy, notice, onDismiss, onSave, onClose }) {
-      const [draft, setDraft] = useState(() => ({ title: '', premise: '', notes: '', characters: [], chapters: [], ...story }));
+    function OutlineEditor({ t, story, figures, busy, notice, seed, onDismiss, onSave, onClose }) {
+      // seed.addChapter（总览「新建章节」）：草稿末尾追加一章，标题框自动聚焦——保存才落盘，取消就丢弃
+      const seeded = seed?.addChapter ? { id: `chapter${(story.chapters?.length ?? 0) + 1}`, title: '', scene: '', summary: '', branches: [] } : null;
+      const [draft, setDraft] = useState(() => ({ title: '', premise: '', notes: '', characters: [], chapters: [], ...story, ...(seeded ? { chapters: [...(story.chapters ?? []), seeded] } : {}) }));
       // 打开时的大纲指纹：保存时带上，Agent 在此期间改过 story.json 就由 Host 拒绝
       const [openedHash] = useState(() => hashText(JSON.stringify(story)));
       const set = (key, value) => setDraft((d) => ({ ...d, [key]: value }));
@@ -629,7 +699,7 @@ window.__ModuleLoader__.load({
         return React.createElement('div', { key: i, style: { padding: '8px 0', ...divider(i) } },
           React.createElement('div', { style: { ...style.row, gap: 8, alignItems: 'flex-end' } },
             cell(t.id, input(ch.id, (v) => patchChapter({ id: v })), 1),
-            cell(t.title, input(ch.title, (v) => patchChapter({ title: v })), 2),
+            cell(t.title, input(ch.title, (v) => patchChapter({ title: v }), undefined, seeded && i === draft.chapters.length - 1 ? { autoFocus: true } : {}), 2),
             trash(t.deleteChapter, removeChapter)),
           React.createElement('div', { style: { display: 'flex' } }, cell(t.sceneFile, input(ch.scene, (v) => patchChapter({ scene: v }), `${slug(ch.id)}.txt`), 1, 6)),
           cell(t.summary, React.createElement('textarea', { style: { ...style.textarea, minHeight: 44 }, rows: 2, value: ch.summary ?? '', onChange: (e) => patchChapter({ summary: e.target.value }) }), '0 0 100%', 6),
@@ -842,6 +912,8 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false);
       const [frameKey, setFrameKey] = useState(0);
       const [width, setWidth] = useState(0);
+      const [highlight, setHighlight] = useState(null); // 被分支胶囊 hover 指向的章节行
+      const [outlineSeed, setOutlineSeed] = useState(null); // 「新建章节」：大纲编辑器初始草稿追加一章
       const rootRef = useRef(null);
       // 宿主框架注入的 useTabInfo() 返回当前页签记录；tab.actions.bindCommands 把刷新挂到 page.refresh 快捷键
       const tabInfo = useTabInfo?.();
@@ -932,14 +1004,21 @@ window.__ModuleLoader__.load({
         const chapterScenes = new Set(chapters.map((ch) => ch.scene || `${slug(ch.id)}.txt`));
         // 没登记到大纲的场景文件：单独一块，保证每个脚本都能点进去
         const otherScenes = (s.scenes ?? []).filter((scene) => !chapterScenes.has(scene));
+        // 每个脚本的诊断计数（复用快照里的 lint 结果）：文件名旁的红 / 橙圆点
+        const issues = {};
+        for (const d of s.diagnostics ?? []) {
+          const entry = (issues[d.file] ??= { errors: 0, warnings: 0 });
+          if (d.severity === 'error') entry.errors += 1; else entry.warnings += 1;
+        }
         const chapterTitle = (id) => chapters.find((c) => c.id === id)?.title || id;
         /** 场景文件 → 人话标签（快捷插入分支时的选项文字）：登记在大纲里的用章节标题，否则用文件名。 */
         const sceneLabel = (scene) => chapters.find((c) => c.scene === scene)?.title || chapters.find((c) => (c.scene || `${slug(c.id)}.txt`) === scene)?.title || scene.replace(/\.txt$/i, '');
         const updated = s.updatedAt ? new Date(s.updatedAt) : null;
 
-        /** 预览动作：命令返回时 Host 已重写状态文件，立刻重读——不等 watch 流，顶栏按钮才会同步切到「运行中」。 */
-        const runPreview = (action) => guarded(async () => {
-          await bridge.run({ a: 'preview', dir, action });
+        /** 预览动作：命令返回时 Host 已重写状态文件，立刻重读——不等 watch 流，顶栏按钮才会同步切到「运行中」。
+         *  scene 给出时钉住开场场景（「从此幕试玩」）：Host 让预览服务把 start.txt 的请求改回 changeScene:<scene>;，磁盘文件不动。 */
+        const runPreview = (action, scene) => guarded(async () => {
+          await bridge.run({ a: 'preview', dir, action, ...(scene ? { scene } : {}) });
           setFrameKey((k) => k + 1);
           await load(true);
         });
@@ -988,13 +1067,20 @@ window.__ModuleLoader__.load({
           sidebarRight.float(tabInfo.tab.id, { x: Math.max(0, (window.innerWidth - w) / 2), y: Math.max(0, (window.innerHeight - h) / 2), width: w, height: h });
         };
         const dockBack = () => { if (sidebarRight && tabInfo?.panel?.id) sidebarRight.dock(tabInfo.panel.id); };
-        /** 顶栏页签：大纲 → 打开编辑器（重新取一份 story）；总览 → 关掉二级视图，脚本有未保存修改先确认。 */
-        const switchTab = (key) => {
-          if (key === 'outline') { setOutlineKey((k) => k + 1); setView('outline'); return; }
+        /** 顶栏页签：大纲 → 打开编辑器（重新取一份 story；seed.addChapter 时顺手追加一章并聚焦）；总览 → 关掉二级视图，脚本有未保存修改先确认。 */
+        const switchTab = (key, seed = null) => {
+          if (key === 'outline') { setOutlineSeed(seed); setOutlineKey((k) => k + 1); setView('outline'); return; }
           if (view === 'script' && target && target.content !== target.saved && !window.confirm(t.unsaved)) return;
           setView('overview');
           setTarget(null);
         };
+        /** 「其他场景」的 +：建一个空 .txt，然后直接进编辑器（内容为空、指纹与 Host 对空文件的算法一致）。 */
+        const createScene = (scene) => guarded(async () => {
+          await bridge.run({ a: 'write', dir, scene, content: '' });
+          await load(true);
+          setTarget({ scene, content: '', saved: '', hash: hashText(''), conflict: false, jumpLine: null, chapterId: null });
+          setView('script');
+        });
 
         // ── 顶栏：项目 / Lint 胶囊 / 预览控制 / 页签 / 刷新，窄栏自动换行 ──────────────────────
         const previewControls = s.preview
@@ -1017,15 +1103,20 @@ window.__ModuleLoader__.load({
           React.createElement(IconButton, { label: updated ? `${t.refresh} · ${updating ? t.updating : `${t.lastUpdated} ${updated.toLocaleTimeString()}`}` : t.refresh, className: updating ? 'webgal-spin' : undefined, onClick: () => load(true) }, ICONS.refresh));
 
         // ── 概览区块 ─────────────────────────────────────────────────────────────────
+        // 钉住了开场场景时标题旁挂一枚胶囊提示，重新加载按钮改为「从头重新加载」（顺带解除钉住）
         const previewCard = s.preview
-          ? React.createElement(Card, { title: s.previewRuntime ? `WebGAL ${s.previewRuntime}` : 'WebGAL', actions: React.createElement('div', { style: style.row },
-              React.createElement(IconButton, { label: t.reloadFrame, onClick: () => setFrameKey((k) => k + 1) }, ICONS.refresh),
-              React.createElement(IconButton, { label: t.restartPreview, onClick: () => runPreview('restart') }, ICONS.restart),
-              tabInfo?.panel?.isFloating
-                ? React.createElement(IconButton, { label: t.dockBack, onClick: dockBack }, ICONS.dock)
-                : React.createElement(IconButton, { label: t.popOut, onClick: popOut, disabled: !sidebarRight }, ICONS.popOut),
-              React.createElement('a', { href: s.preview, target: '_blank', rel: 'noopener noreferrer', title: t.openPreview, 'aria-label': t.openPreview,
-                style: { ...ICON_BUTTON, color: 'inherit', textDecoration: 'none' }, onMouseEnter: (e) => { e.currentTarget.style.background = T.hover; }, onMouseLeave: (e) => { e.currentTarget.style.background = 'transparent'; } }, ICONS.external)) },
+          ? React.createElement(Card, { title: s.previewRuntime ? `WebGAL ${s.previewRuntime}` : 'WebGAL',
+              actions: React.createElement('div', { style: style.row },
+                s.previewScene && Chip(`▶ ${t.startFrom(s.previewScene)}`),
+                s.previewScene
+                  ? React.createElement(IconButton, { label: t.reloadFromStart, onClick: () => runPreview('start') }, ICONS.refresh)
+                  : React.createElement(IconButton, { label: t.reloadFrame, onClick: () => setFrameKey((k) => k + 1) }, ICONS.refresh),
+                React.createElement(IconButton, { label: t.restartPreview, onClick: () => runPreview('restart') }, ICONS.restart),
+                tabInfo?.panel?.isFloating
+                  ? React.createElement(IconButton, { label: t.dockBack, onClick: dockBack }, ICONS.dock)
+                  : React.createElement(IconButton, { label: t.popOut, onClick: popOut, disabled: !sidebarRight }, ICONS.popOut),
+                React.createElement('a', { href: s.preview, target: '_blank', rel: 'noopener noreferrer', title: t.openPreview, 'aria-label': t.openPreview,
+                  style: { ...ICON_BUTTON, color: 'inherit', textDecoration: 'none' }, onMouseEnter: (e) => { e.currentTarget.style.background = T.hover; }, onMouseLeave: (e) => { e.currentTarget.style.background = 'transparent'; } }, ICONS.external)) },
             React.createElement(GameFrame, { url: s.preview, reloadKey: frameKey }),
             width > 0 && width < 720 && !tabInfo?.panel?.isFloating && React.createElement('p', { style: { margin: '6px 0 0', fontSize: 11, color: T.label2 } }, t.narrowHint))
           : null;
@@ -1034,25 +1125,30 @@ window.__ModuleLoader__.load({
               diagnostics.slice(0, MAX_SHOWN_DIAGNOSTICS).map((d, i) => React.createElement(Diagnostic, { key: i, d, t, onOpen: (diag) => openScript(diag.file, { jumpLine: diag.line }) })),
               hidden > 0 && React.createElement('div', { style: { fontSize: 12, color: T.label2, padding: '6px 8px' } }, t.more(hidden)))
           : null;
+        // 章节行：文件名旁「n 行」与 Lint 圆点；分支是可点胶囊（打开目标章节，hover 高亮目标行）；hover 浮现「▶ 从此幕试玩」
         const chapterRows = chapters.length === 0
           ? React.createElement('span', { style: style.muted }, t.noOutline)
           : chapters.map((ch) => {
               const scene = ch.scene || `${slug(ch.id)}.txt`;
-              const branches = (ch.branches ?? []).map((b) => Chip(`${b.label || b.to} → ${chapterTitle(b.to)}`));
-              return React.createElement(Row, { key: ch.id, title: t.openScene(scene), onClick: () => openChapter(ch), trailing: '→', style: { alignItems: 'flex-start' } },
+              const branches = (ch.branches ?? []).map((b) => {
+                const target = chapters.find((c) => c.id === b.to);
+                const label = `${b.label || b.to} → ${chapterTitle(b.to)}`;
+                return target
+                  ? React.createElement(ChipButton, { key: b.label + b.to, title: t.openScene(target.scene || `${slug(target.id)}.txt`), onClick: () => openChapter(target), onEnter: () => setHighlight(target.id), onLeave: () => setHighlight(null) }, label)
+                  : Chip(label);
+              });
+              return React.createElement(Row, { key: ch.id, title: t.openScene(scene), onClick: () => openChapter(ch), trailing: '→', highlighted: highlight === ch.id, style: { alignItems: 'flex-start' },
+                  actions: React.createElement(IconButton, { label: t.playFrom, disabled: busy, onClick: stopPropagation(() => runPreview('start', scene)) }, ICONS.play) },
                 React.createElement('div', { style: { flex: 1, minWidth: 0 } },
                   React.createElement('div', { style: style.row },
                     React.createElement('strong', { style: { color: T.accent, ...style.ellipsis } }, ch.title || ch.id),
                     Code(scene),
-                    !sceneSet.has(scene) && Tag(t.unwritten, T.warn)),
+                    !sceneSet.has(scene) ? Tag(t.unwritten, T.warn) : React.createElement(SceneMeta, { lines: s.sceneLines?.[scene], issues: issues[scene], t })),
                   ch.summary && React.createElement('div', { style: { color: T.label2, fontSize: 12, marginTop: 2 } }, ch.summary),
                   branches.length > 0 && React.createElement('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 } }, branches)));
             });
-        const otherCard = otherScenes.length > 0
-          ? React.createElement(Card, { title: `${t.otherScenes} · ${otherScenes.length}` },
-              otherScenes.map((scene) => React.createElement(Row, { key: scene, title: t.openScene(scene), onClick: () => openScript(scene), trailing: '→' },
-                Code(scene, { color: T.accent }))))
-          : null;
+        const chapterCard = React.createElement(Card, { title: `${t.chapters} · ${chapters.length}`, actions: React.createElement(IconButton, { label: t.newChapter, onClick: () => switchTab('outline', { addChapter: true }) }, ICONS.plus) }, chapterRows);
+        const otherCard = React.createElement(OtherScenesCard, { t, scenes: otherScenes, lines: s.sceneLines, issues, busy, onOpen: (scene) => openScript(scene), onPlay: (scene) => runPreview('start', scene), onCreate: createScene });
         const figureFiles = new Set(assetFiles('figure'));
         const characterRows = characters.length === 0
           ? React.createElement('span', { style: style.muted }, '—')
@@ -1065,7 +1161,6 @@ window.__ModuleLoader__.load({
                 React.createElement('span', { style: { flex: 1 } }),
                 rel && React.createElement(FigureThumb, { name: c.figure, url: figureFiles.has(rel.slice('figure/'.length)) ? assetUrl(s.preview, rel) : null }));
             });
-        const chapterCard = React.createElement(Card, { title: `${t.chapters} · ${chapters.length}` }, chapterRows);
         const characterCard = React.createElement(Card, { title: `${t.characters} · ${characters.length}` }, characterRows);
         const assetsCard = React.createElement(Card, { title: t.assets },
           React.createElement('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8 } },
@@ -1083,7 +1178,7 @@ window.__ModuleLoader__.load({
               }),
               onClose: () => switchTab('overview') })
           : view === 'outline'
-            ? React.createElement(OutlineEditor, { key: outlineKey, t, story, figures: assetFiles('figure'), busy, notice, onDismiss: () => setNotice(null), onClose: () => switchTab('overview'),
+            ? React.createElement(OutlineEditor, { key: outlineKey, t, story, figures: assetFiles('figure'), busy, notice, seed: outlineSeed, onDismiss: () => setNotice(null), onClose: () => switchTab('overview'),
                 onSave: (patch, expectedHash) => guarded(async () => { await bridge.run({ a: 'story', dir, patch, expectedHash }); setView('overview'); await load(true); }) })
             : null;
 
@@ -1116,6 +1211,7 @@ window.__ModuleLoader__.load({
       insertStatement,
       appendVoice,
       marksFrom,
+      normalizeSceneName,
       apply(ctx) {
         // 在 apply 时把要用的服务都取出来绑好，之后的回调不再碰 ctx：
         // Cordis 上下文一旦失活，ctx.xxx 会抛 "cannot get required service in inactive context"，

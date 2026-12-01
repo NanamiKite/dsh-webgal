@@ -91,9 +91,9 @@ test('the panel renders localized loading and no-project states through React', 
 
 const RUNNING = {
   title: '爱素糖', story: { title: '爱素糖', characters: [{ id: 'soyo', name: '祥子', figure: 'soyo.png' }, { id: 'anon', name: '爱音', figure: 'figure/anon.png' }, { id: 'ghost', name: '幻影', figure: 'missing.png' }], chapters: [{ id: 'ch1', title: '放学后', scene: 'chapter1.txt', branches: [{ label: '去天台', to: 'ch2' }] }, { id: 'ch2', title: '文化祭', scene: '' }] },
-  scenes: ['chapter1.txt', 'start.txt'], assets: { background: ['sunset_sky.jpg'], figure: ['anon.png', 'soyo.png'], scene: ['chapter1.txt', 'start.txt'] }, assetSources: { 'background/sunset_sky.jpg': 'placeholder' },
+  scenes: ['chapter1.txt', 'start.txt'], sceneLines: { 'chapter1.txt': 24, 'start.txt': 0 }, assets: { background: ['sunset_sky.jpg'], figure: ['anon.png', 'soyo.png'], scene: ['chapter1.txt', 'start.txt'] }, assetSources: { 'background/sunset_sky.jpg': 'placeholder' },
   diagnostics: [{ file: 'chapter1.txt', line: 3, severity: 'error', code: 'ASSET_NOT_FOUND', message: 'missing' }], diagnosticsTruncated: 0,
-  summary: { files: 2, errors: 1, warnings: 0 }, preview: 'http://127.0.0.1:7904/', previewRuntime: '4.6.7', updatedAt: '2026-12-01T00:00:00.000Z',
+  summary: { files: 2, errors: 1, warnings: 0 }, preview: 'http://127.0.0.1:7904/', previewRuntime: '4.6.7', previewScene: 'chapter2.txt', updatedAt: '2026-12-01T00:00:00.000Z',
 };
 
 test('the overview shows one compact top bar: lint pill, running preview as ● :port + stop, tabs, refresh', () => {
@@ -120,10 +120,24 @@ test('the overview renders the game frame, diagnostics, chapter rows, orphan sce
   assert.match(html, /title="打开脚本 ch2\.txt"[\s\S]*?<strong[^>]*>文化祭/, 'a chapter without a scene falls back to <id>.txt');
   assert.match(html, /未写/, 'and is marked unwritten');
   assert.match(html, /去天台 → 文化祭/, 'branches render as chips that name the target chapter');
+  // 分支胶囊可点（打开目标章节的脚本），hover 高亮由父级 state 完成；目标不存在的分支仍是纯文本
+  assert.match(html, /<button type="button" title="打开脚本 ch2\.txt"[^>]*>去天台 → 文化祭<\/button>/, 'a branch is a button that opens the target chapter');
+  // 行级联动：hover 浮现「从此幕试玩」；文件名旁「n 行」/「空」与 Lint 圆点；两张卡片各有 +
+  assert.equal((html.match(/title="从此幕试玩"/g) ?? []).length, 3, 'every chapter and other-scene row has a play-from-here button');
+  assert.match(html, /24 行/, 'line count next to the scene file');
+  assert.match(html, /style="[^"]*state-warn-primary[^"]*">空</, 'an empty scene is flagged 空');
+  assert.match(html, /<span title="1 个错误, 0 个警告" aria-label="1 个错误, 0 个警告" style="[^"]*state-error-primary/, 'a red dot carries the lint counts for the file');
+  assert.match(html, /title="新建章节"/);
+  assert.match(html, /title="新建场景"/);
+  // 钉住开场场景：预览卡片挂提示胶囊，重新加载变成「从头重新加载」
+  assert.match(html, /▶ 从 chapter2\.txt 开始/);
+  assert.match(html, /title="从头重新加载"/);
+  assert.doesNotMatch(html, /title="重新加载游戏画面"/);
   assert.doesNotMatch(html, /<li/, 'lists are row cards, not bullets');
   // 没登记到大纲的场景文件（start.txt）单独一块，照样能点进脚本编辑
   assert.match(html, /其他场景 · 1/);
   assert.match(html, /title="打开脚本 start\.txt"[\s\S]*?<code[^>]*>start\.txt</);
+  assert.match(html, /title="打开脚本 start\.txt"[^>]*><div style="flex:1;min-width:0;[^"]*"><code/, 'other-scene rows stretch their content so the arrow sits at the far right like chapter rows');
   // 资源区：空的分类居中一句拖拽提示；有文件的分类只在标题栏给一个 +，条目是替换目标
   assert.equal((html.match(/拖到这里，或点击选择文件/g) ?? []).length, 2, 'one drag hint per empty kind only (bgm, vocal)');
   assert.match(html, /title="添加文件 · background"/);
@@ -224,6 +238,24 @@ test('marksFrom lets an error win over a warning on the same line', () => {
   assert.deepEqual(marksFrom([{ line: 1, severity: 'error' }, { line: 1, severity: 'warning' }]), { 1: 'error' });
 });
 
+test('normalizeSceneName turns a typed title into a safe game/scene file name', () => {
+  const { normalizeSceneName } = loadClientSpec().factory(requireReact);
+  assert.equal(normalizeSceneName('Chapter 3'), 'Chapter_3.txt');
+  assert.equal(normalizeSceneName('夏天！'), '夏天.txt', 'only letters, digits, _ - and the extension dot survive');
+  assert.equal(normalizeSceneName('  intro.TXT '), 'intro.TXT', 'an explicit extension is kept as typed');
+  assert.equal(normalizeSceneName('a/b.txt'), null, 'path separators are refused');
+  assert.equal(normalizeSceneName('..'), null);
+  assert.equal(normalizeSceneName('   '), null);
+});
+
+test('the outline editor seeded with addChapter appends an empty chapter and focuses its title', () => {
+  const status = { title: 'T', story: { title: 'T', characters: [], chapters: [{ id: 'ch1', title: '放学后', scene: 'chapter1.txt' }, { id: 'ch2', title: '文化祭' }] }, scenes: ['chapter1.txt'], assets: {}, diagnostics: [], summary: { errors: 0, warnings: 0 }, preview: null, updatedAt: null };
+  const html = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'outline', 10: { addChapter: true } });
+  assert.match(html, /章节 · 3/, 'a third chapter is appended to the draft');
+  assert.match(html, /autofocus=""[^>]*placeholder=""|placeholder=""[^>]*autofocus=""|<input[^>]*autofocus=""[^>]*value=""/, 'its title input is focused');
+  assert.equal((html.match(/autofocus=""/g) ?? []).length, 1, 'only the seeded chapter is focused');
+});
+
 /** 用状态注入做服务端渲染：第 n 个 useState（Panel 自己的 hook 顺序）用 overrides[n] 替代初值。 */
 function renderLoaded(status, overrides) {
   let index = 0;
@@ -308,4 +340,6 @@ test('static review guards: theme tokens exist, one grid only in the wide branch
   assert.match(src, /\{ type: 'file', receiptId: uploaded\.value\.receiptId \}/);
   assert.match(src, /commands\.execute\(sessionId, /);
   assert.match(src, /\{ a: 'asset', dir, kind, delete: rel \}/, 'asset deletion goes through the same command channel');
+  assert.match(src, /\{ a: 'preview', dir, action, \.\.\.\(scene \? \{ scene \} : \{\}\) \}/, 'play-from-here pins the start scene through the preview command; disk is never edited');
+  assert.match(src, /\{ a: 'write', dir, scene, content: '' \}/, 'new scenes are created empty through the write channel');
 });
