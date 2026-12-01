@@ -40,7 +40,7 @@ docs/                 按功能划分的文档
 
 没有构建步骤，改 `client.js` 后 toggle 插件即可。`test/client.test.js` 用 devDependency 的 React 模拟 loader 环境，注入状态做服务端渲染，覆盖概览、大纲、脚本三个视图的渲染和写入通道的调用形状，但**不能替代真实浏览器渲染**——主题、布局、slot 注入、拖放的实际表现要在 DSH 页面里看。浏览器半侧的 loader 只注入 `react`，不能 import `src/` 的 ESM：需要共享的纯逻辑（如 `deriveStageState`）在 `client.js` 里保留一份逐字拷贝，并有一条单测用同一组输入比对两边输出。
 
-主题只用宿主 `design-platform.css` 里实际存在的 `--dsw-alias-*` token；加新 token 前先在那个文件里确认名字存在。
+主题分两层：组件只引用面板自己的语义变量 `--wg-*`（`client.js` 的 `T` 表），`WG` 表给每个变量定义明 / 暗两份值并写进根元素 `.webgal-root` 上的 `<style>`；浅色值映射到宿主 `design-platform.css` 里实际存在的 `--dsw-alias-*` token（加新 token 前先在那个文件里确认名字存在），深色值是单独调过的高对比配色。深色判定 `readTheme` 跟随宿主标记（`body[data-ds-dark-theme]` 等），没有标记时按背景亮度推断，`@media (prefers-color-scheme: dark)` 只兜底；`test/client.test.js` 的静态守卫要求 hex 字面值只住在 `WG` / `GRAPH_COLORS` 表或 `var()` fallback 里（固定的深色舞台另列白名单）。
 
 ## 素材 provider
 
