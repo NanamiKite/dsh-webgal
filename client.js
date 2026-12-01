@@ -23,7 +23,7 @@ window.__ModuleLoader__.load({
   id: '@local/dsh-webgal',
   factory: (require) => {
     const React = require('react');
-    const { useCallback, useEffect, useRef, useState } = React;
+    const { useCallback, useEffect, useMemo, useRef, useState } = React;
 
     const ID = '@local/dsh-webgal';
     const KIND = 'webgal';
@@ -32,6 +32,9 @@ window.__ModuleLoader__.load({
     const MAX_SHOWN_DIAGNOSTICS = 50;
     const READ_PAGE_LINES = 2000;
     const WIDE_WIDTH = 960;
+    // 脚本编辑器的等宽字体与行高：行号槽和 textarea 必须逐像素一致，否则滚到底会漂
+    const LINE_HEIGHT = 20;
+    const MONO = "ui-monospace, Consolas, 'Courier New', monospace";
     const ASSET_KINDS = ['background', 'figure', 'bgm', 'vocal'];
     const ACCEPT = { background: '.png,.jpg,.jpeg,.webp', figure: '.png,.jpg,.jpeg,.webp', bgm: '.mp3,.ogg,.wav', vocal: '.mp3,.ogg,.wav' };
     const FIGURE_LIST_ID = 'webgal-figures';
@@ -60,7 +63,19 @@ window.__ModuleLoader__.load({
         addCharacter: '添加人物', addChapter: '添加章节', remove: '删除', addBranch: '添加分支', target: '去向',
         save: '保存', cancel: '取消', unsaved: '有未保存的修改',
         deleteChapter: '删除章节',
-        scriptEditor: '脚本编辑', saveHint: 'Ctrl+S 保存；每条语句以分号结尾，资源写 game/ 下的相对路径。',
+        scriptEditor: '脚本编辑', preview: '预览', help: '语法速查', collapse: '收起',
+        // 语法速查浮层：[语句, 说明]。全部是 docs.openwebgal.com 与 linter 都认的写法
+        helpLines: () => [
+          ['说话人:文本;', '对话；每条语句以分号结尾，资源写 game/ 下的相对路径'],
+          ['changeBg:background/x.jpg -next;', '换背景，-next 立即执行下一句'],
+          ['changeFigure:figure/x.png -left;', '立绘：-left / -right / -id=…'],
+          ['bgm:bgm/x.ogg;', '播放 BGM'],
+          ['说话人:文本 -x.ogg;', '配音：文件放 game/vocal，加在对话行末尾'],
+          ['choose:选项:scene.txt|选项:scene.txt;', '分支选择，每个选项指向一个场景'],
+          ['changeScene:scene.txt;', '跳转场景'],
+        ],
+        insert: '插入', background: '背景', bgm: 'BGM', vocal: '语音', option: '选项',
+        noFiles: (dir) => `game/${dir}/ 下还没有文件，去总览页的资源区上传。`, noScenes: '没有其他场景可作分支去向。',
         template: (name) => `; ${name}\n; 每条语句以分号结尾；资源放在 game/background、game/figure、game/bgm、game/vocal。\n`,
         dropHint: '拖到这里，或点击选择文件', dropActive: '松开即导入', replaceHint: '拖到这里替换', replace: '替换', deleteAsset: '删除',
         deleteAsk: (rel) => `删除 game/${rel}？引用它的脚本会报错。`,
@@ -94,7 +109,18 @@ window.__ModuleLoader__.load({
         addCharacter: 'Add character', addChapter: 'Add chapter', remove: 'Remove', addBranch: 'Add branch', target: 'To',
         save: 'Save', cancel: 'Cancel', unsaved: 'Unsaved changes',
         deleteChapter: 'Delete chapter',
-        scriptEditor: 'Script editor', saveHint: 'Ctrl+S saves; every statement ends with a semicolon; resources are paths under game/.',
+        scriptEditor: 'Script editor', preview: 'Preview', help: 'Syntax cheat sheet', collapse: 'Collapse',
+        helpLines: () => [
+          ['Speaker:Text;', 'dialogue; every statement ends with a semicolon, assets are paths under game/'],
+          ['changeBg:background/x.jpg -next;', 'background; -next runs the next statement at once'],
+          ['changeFigure:figure/x.png -left;', 'figure: -left / -right / -id=…'],
+          ['bgm:bgm/x.ogg;', 'play BGM'],
+          ['Speaker:Text -x.ogg;', 'voice: files live in game/vocal, the argument goes at the end of the dialogue line'],
+          ['choose:Option:scene.txt|Option:scene.txt;', 'branch; every option targets a scene'],
+          ['changeScene:scene.txt;', 'jump to a scene'],
+        ],
+        insert: 'Insert', background: 'Background', bgm: 'BGM', vocal: 'Voice', option: 'Option',
+        noFiles: (dir) => `game/${dir}/ is empty. Upload files from the overview.`, noScenes: 'No other scene to branch to.',
         template: (name) => `; ${name}\n; One statement per line, each ending with ";"; resources live under game/background, game/figure, game/bgm, game/vocal.\n`,
         dropHint: 'Drop files here or click to pick', dropActive: 'Drop to import', replaceHint: 'Drop here to replace', replace: 'Replace', deleteAsset: 'Delete',
         deleteAsk: (rel) => `Delete game/${rel}? Scripts that reference it will report an error.`,
@@ -266,6 +292,8 @@ window.__ModuleLoader__.load({
      */
     const BAR = { position: 'sticky', top: 0, zIndex: 2, display: 'flex', alignItems: 'center', gap: 6, margin: '0 -12px 10px', padding: '8px 12px', minWidth: 0, background: T.card, borderBottom: `1px solid ${T.border}`, borderRadius: '12px 12px 0 0' };
     const MAIN = { flex: '1 1 auto', minWidth: 0, minHeight: 0, overflowY: 'auto', padding: '0 12px 12px' };
+    /** 脚本编辑页的主区：不滚，当 flex 列让编辑器吃掉除顶栏外的全部高度，textarea 自己滚。 */
+    const SCRIPT_MAIN = { display: 'flex', flexDirection: 'column', flex: '1 1 auto', minWidth: 0, minHeight: 0, overflow: 'hidden', padding: '0 12px 12px' };
 
     function Button({ primary, onClick, disabled, title, children }) {
       const [hover, setHover] = useState(false);
@@ -308,6 +336,8 @@ window.__ModuleLoader__.load({
       swap: icon('M2.5 5.5h9M9 2.5l3 3-3 3M13.5 10.5h-9M7 7.5l-3 3 3 3'),
       image: icon('M2.5 3.5h11v9h-11zM2.5 10.5l3-3 2.5 2.5 2-2 3.5 3.5'),
       back: icon('M10 3 5 8l5 5'),
+      up: icon('M4 10l4-4 4 4'),
+      help: icon('M6 6a2 2 0 1 1 3 1.7c-.6.4-1 .8-1 1.5M8 11.6v.2'),
       check: icon('M3 8.5l3 3 7-7', small),
       cross: icon('M4.5 4.5l7 7M11.5 4.5l-7 7', small),
       warn: icon('M8 2.5 14.5 13.5h-13zM8 7v3.5M8 12.2v.3', small),
@@ -316,6 +346,44 @@ window.__ModuleLoader__.load({
     const Tag = (text, color) => React.createElement('span', { style: { fontSize: 11, lineHeight: '16px', color, border: `1px solid ${color}`, borderRadius: 999, padding: '0 6px', flex: 'none', fontWeight: 600, whiteSpace: 'nowrap' } }, text);
     const Chip = (text) => React.createElement('span', { style: { fontSize: 11, lineHeight: '18px', color: T.accent, background: T.row, borderRadius: 999, padding: '0 8px', whiteSpace: 'nowrap' } }, text);
     const Code = (text, extra) => React.createElement('code', { style: { ...style.code, ...style.ellipsis, ...extra } }, text);
+
+    /**
+     * 在选区 [start, end) 处插入一条独占一行的语句：光标落在行中时前后各补一个换行，保证语句完整成行。
+     * 返回新文本和插入文本之后的光标位置（末尾补的换行不算在内），调用方据此恢复光标与焦点。
+     */
+    function insertStatement(content, start, end, text) {
+      const before = content.slice(0, start);
+      const after = content.slice(end);
+      const nlBefore = before.length > 0 && !before.endsWith('\n');
+      const nlAfter = after.length > 0 && !after.startsWith('\n');
+      const inserted = `${nlBefore ? '\n' : ''}${text}${nlAfter ? '\n' : ''}`;
+      return { content: before + inserted + after, caret: start + inserted.length - (nlAfter ? 1 : 0) };
+    }
+
+    /**
+     * 配音不是独立指令（`vocal:` 不是 WebGAL 命令，引擎会当成说话人为 "vocal" 的对话），而是对话行末尾的
+     * `-文件名` 参数。当前光标所在行以分号结尾就插在分号前；否则当作独立语句另起一行，让用户自己补台词。
+     */
+    function appendVoice(content, start, end, file) {
+      const lineStart = content.lastIndexOf('\n', start - 1) + 1;
+      const nl = content.indexOf('\n', start);
+      const lineEnd = nl === -1 ? content.length : nl;
+      const semi = /;[ \t]*$/.exec(content.slice(lineStart, lineEnd));
+      if (!semi) return insertStatement(content, start, end, `-${file};`);
+      const at = lineStart + semi.index;
+      return { content: `${content.slice(0, at)} -${file}${content.slice(at)}`, caret: at + 2 + file.length };
+    }
+
+    /** 诊断 → 行号槽标记 { 行号: 'error' | 'warning' }；同一行既有错误又有警告时错误优先。 */
+    function marksFrom(diagnostics) {
+      return diagnostics.reduce((marks, d) => {
+        if (marks[d.line] !== 'error') marks[d.line] = d.severity === 'error' ? 'error' : 'warning';
+        return marks;
+      }, {});
+    }
+
+    /** choose 的选项文字里不能有分隔符 `:` 和 `|`。 */
+    const chooseLabel = (text) => String(text).replace(/[|:]/g, ' ').trim();
 
     /** 白色圆角卡片区块。 */
     function Card({ title, actions, children }) {
@@ -337,13 +405,23 @@ window.__ModuleLoader__.load({
       }, children, trailing && React.createElement('span', { 'aria-hidden': true, style: { color: T.accent, flex: 'none', opacity: hover ? 1 : 0.4, transition: 'opacity .12s' } }, trailing));
     }
 
-    /** Lint 胶囊：0 错误 → 绿 ✓ 0；有错 → 红 ✕ n；有警告 → 追加琥珀 ⚠ n。完整计数放 title。 */
-    function LintPill({ errors, warnings, t }) {
-      const pill = (color, glyph, count) => React.createElement('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 11, lineHeight: '18px', fontWeight: 600, color, border: `1px solid ${color}`, borderRadius: 999, padding: '0 7px', whiteSpace: 'nowrap' } }, glyph, count);
-      return React.createElement('div', { role: 'status', title: `${errors} ${t.errors}, ${warnings} ${t.warnings}`, style: { display: 'inline-flex', gap: 4, flex: 'none' } },
-        pill(errors > 0 ? T.danger : T.ok, errors > 0 ? ICONS.cross : ICONS.check, errors),
-        warnings > 0 && pill(T.warn, ICONS.warn, warnings));
+    /**
+     * Lint 胶囊：0 错误 → 绿 ✓ 0；有错 → 红 ✕ n；有警告 → 追加琥珀 ⚠ n。完整计数放 title。
+     * words=true 时数字带单位（"2 错误"），给脚本编辑器用；给了 onClick 就渲染成按钮（展开 / 收起诊断列表）。
+     */
+    function LintPill({ errors, warnings, t, words = false, onClick, expanded }) {
+      const pill = (color, glyph, text) => React.createElement('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 11, lineHeight: '18px', fontWeight: 600, color, border: `1px solid ${color}`, borderRadius: 999, padding: '0 7px', whiteSpace: 'nowrap' } }, glyph, text);
+      const ok = pill(errors > 0 ? T.danger : T.ok, errors > 0 ? ICONS.cross : ICONS.check, errors > 0 && words ? `${errors} ${t.errors}` : errors);
+      const warn = warnings > 0 && pill(T.warn, ICONS.warn, words ? `${warnings} ${t.warnings}` : warnings);
+      const title = `${errors} ${t.errors}, ${warnings} ${t.warnings}`;
+      const style = { display: 'inline-flex', alignItems: 'center', gap: 4, flex: 'none', padding: 0, border: 'none', background: 'transparent', font: 'inherit', color: 'inherit' };
+      return onClick
+        ? React.createElement('button', { type: 'button', title, 'aria-expanded': !!expanded, onClick, style: { ...style, cursor: 'pointer' } }, ok, warn)
+        : React.createElement('div', { role: 'status', title, style }, ok, warn);
     }
+
+    const LINK_BUTTON = { display: 'inline-flex', alignItems: 'center', gap: 5, height: 26, padding: '0 8px', borderRadius: 8, border: `1px solid ${T.border}`, background: T.card, color: T.label1, fontSize: 12, textDecoration: 'none', whiteSpace: 'nowrap', flex: 'none' };
+    const POPOVER_SHADOW = '0 8px 24px rgba(0, 0, 0, 0.18)';
 
     /** 页签：总览 / 大纲。选中项灰底加粗，不用主色——主色只给“可点击的脚本”和主保存按钮。 */
     function Tabs({ view, t, onTab }) {
@@ -500,7 +578,7 @@ window.__ModuleLoader__.load({
     }
 
     /** 大纲编辑：整个 story 作为一次 patch 提交（数组整体替换，与 webgal_story 的语义一致）。 */
-    function OutlineEditor({ t, story, figures, busy, onSave, onClose }) {
+    function OutlineEditor({ t, story, figures, busy, notice, onDismiss, onSave, onClose }) {
       const [draft, setDraft] = useState(() => ({ title: '', premise: '', notes: '', characters: [], chapters: [], ...story }));
       // 打开时的大纲指纹：保存时带上，Agent 在此期间改过 story.json 就由 Host 拒绝
       const [openedHash] = useState(() => hashText(JSON.stringify(story)));
@@ -567,6 +645,7 @@ window.__ModuleLoader__.load({
           React.createElement('span', { style: { flex: 1, minWidth: 0, fontWeight: 600, ...style.ellipsis } }, t.editOutline),
           React.createElement(Button, { onClick: onClose }, t.cancel),
           React.createElement(Button, { primary: true, disabled: busy, onClick: save }, t.save)),
+        React.createElement(ErrorBanner, { notice, t, onDismiss }),
         React.createElement('datalist', { id: FIGURE_LIST_ID }, figures.map((f) => React.createElement('option', { key: f, value: `figure/${f}` }))),
         React.createElement(Card, { title: t.storyTitle },
           React.createElement(Field, { label: t.storyTitle, value: draft.title, onChange: (v) => set('title', v) }),
@@ -576,51 +655,180 @@ window.__ModuleLoader__.load({
         React.createElement(Card, { title: `${t.chapters} · ${draft.chapters.length}`, actions: addChapter }, chapterRows));
     }
 
+    /** 浮层里的一个选项：整行可点，hover 浅灰底。 */
+    function MenuItem({ onClick, children }) {
+      const [hover, setHover] = useState(false);
+      return React.createElement('button', { type: 'button', role: 'menuitem', onClick, onMouseEnter: () => setHover(true), onMouseLeave: () => setHover(false),
+        style: { display: 'block', width: '100%', textAlign: 'left', padding: '5px 8px', border: 'none', borderRadius: 6, background: hover ? T.hover : 'transparent', color: T.label1, font: 'inherit', fontSize: 12, cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, children);
+    }
+
     /**
-     * 脚本编辑：textarea 原文编辑，保存走 /webgal write（与 webgal_write_scene 同一函数：先落盘再 lint，带错也能存草稿）。
-     * isDirty 由内容与已保存内容比较得出；target.conflict 为真表示 Agent 在我打开后改过这个文件，给“重新加载 / 仍然覆盖”两个出口。
+     * 快捷插入菜单：按钮 + 贴在按钮下方的轻量列表。点外面 / Escape 关掉；align 决定浮层贴左缘还是右缘
+     * （窄栏里靠右的按钮若贴左缘会把浮层顶出容器）。列表为空时显示一句空提示而不是禁用按钮，告诉用户去哪补文件。
      */
-    function ScriptEditor({ t, target, setTarget, diagnostics, busy, onSave, onReload, onClose }) {
+    function InsertMenu({ t, label, title, items, empty, align, disabled, onPick }) {
+      const [open, setOpen] = useState(false);
       const ref = useRef(null);
+      useEffect(() => {
+        if (!open || typeof document === 'undefined') return;
+        const onDown = (e) => { if (!ref.current?.contains(e.target)) setOpen(false); };
+        document.addEventListener('mousedown', onDown);
+        return () => document.removeEventListener('mousedown', onDown);
+      }, [open]);
+      return React.createElement('span', { ref, style: { position: 'relative', display: 'inline-flex', flex: 'none' }, onKeyDown: (e) => { if (e.key === 'Escape') setOpen(false); } },
+        React.createElement(Button, { disabled, title, onClick: () => setOpen((v) => !v) }, ICONS.plus, ' ', label),
+        open && React.createElement('div', { role: 'menu', 'aria-label': label,
+          style: { position: 'absolute', top: '100%', [align === 'right' ? 'right' : 'left']: 0, zIndex: 3, marginTop: 4, minWidth: 200, maxWidth: 280, maxHeight: 240, overflowY: 'auto', padding: 4, background: T.card, border: `1px solid ${T.border}`, borderRadius: 8, boxShadow: POPOVER_SHADOW } },
+          items.length === 0
+            ? React.createElement('div', { style: { ...style.muted, padding: '5px 8px', fontSize: 12 } }, empty)
+            : items.map((item) => React.createElement(MenuItem, { key: item.value, onClick: () => { setOpen(false); onPick(item); } }, item.label))));
+    }
+
+    /**
+     * 行号槽：和 textarea 同字体、同行高、同上内边距、同 1px 边框，所以第 n 行数字和第 n 行文字永远对齐。
+     * 它自己不滚动：父组件把 textarea 的 scrollTop 原样赋给它（overflow:hidden 的元素也能用 scrollTop 滚）。
+     * 有诊断的行整行变色（错误红、警告琥珀），点行号即跳到那一行。
+     */
+    function LineGutter({ lines, marks, onJump, gutterRef }) {
+      return React.createElement('div', { ref: gutterRef, 'aria-hidden': true,
+        style: { flex: 'none', width: 44, boxSizing: 'border-box', overflow: 'hidden', padding: '10px 0', border: `1px solid ${T.border}`, borderRight: 0, borderRadius: '8px 0 0 8px', background: T.row, color: T.label3, fontFamily: MONO, fontSize: 12, lineHeight: `${LINE_HEIGHT}px`, textAlign: 'right', userSelect: 'none' } },
+        Array.from({ length: lines }, (_, i) => {
+          const n = i + 1;
+          const color = marks[n] === 'error' ? T.danger : marks[n] === 'warning' ? T.warn : undefined;
+          return React.createElement('div', { key: n, onClick: () => onJump(n),
+            style: { height: LINE_HEIGHT, padding: '0 8px 0 4px', cursor: 'pointer', color, background: color ? `color-mix(in srgb, ${color} 18%, transparent)` : undefined } }, n);
+        }));
+    }
+
+    /**
+     * 脚本编辑页：全高度 flex 列——吸顶栏（返回 · 场景下拉 · ? 速查 · Lint 胶囊 · ▶ 预览 · 保存）、快捷插入条、
+     * 冲突横幅 / 错误横幅、编辑区（行号槽 + textarea，flex:1 吃掉剩余高度，自己滚动）、可收起的诊断列表。
+     * 保存走 /webgal write（与 webgal_write_scene 同一函数：先落盘再 lint，带错也能存草稿）；isDirty 由内容与已保存内容比较得出；
+     * target.conflict 为真表示 Agent 在我打开后改过这个文件，给“重新加载 / 仍然覆盖”两个出口。
+     */
+    function ScriptEditor({ t, target, setTarget, diagnostics, scenes, assets, sceneLabel, busy, preview, previewRuntime, notice, onDismiss, onSave, onReload, onSwitch, onStartPreview, onClose }) {
+      const ref = useRef(null);
+      const gutterRef = useRef(null);
+      const everFocused = useRef(false);
+      const jumpRef = useRef(() => {});
+      const [showDiag, setShowDiag] = useState(true);
+      const [helpOpen, setHelpOpen] = useState(false);
       const isDirty = target.content !== target.saved;
       const mine = diagnostics.filter((d) => d.file === target.scene);
-      // 从诊断跳转进来：选中那一行
-      useEffect(() => {
+      const errors = mine.filter((d) => d.severity === 'error').length;
+      const warnings = mine.length - errors;
+      const lineCount = target.content.split('\n').length;
+      const marksKey = mine.map((d) => `${d.line}${d.severity[0]}`).sort().join(',');
+      const marks = marksFrom(mine);
+
+      /** 光标选中整行，并把 textarea 和行号槽一起滚到那一行附近。 */
+      const jumpTo = (line) => {
         const el = ref.current;
-        if (!el || !target.jumpLine) return;
+        if (!el) return;
         const lines = target.content.split('\n');
-        const start = lines.slice(0, target.jumpLine - 1).reduce((n, l) => n + l.length + 1, 0);
+        const start = lines.slice(0, line - 1).reduce((n, l) => n + l.length + 1, 0);
         el.focus();
-        el.setSelectionRange(start, start + (lines[target.jumpLine - 1]?.length ?? 0));
-        el.scrollTop = Math.max(0, (target.jumpLine - 3) * 20);
-      }, []);
-      return React.createElement('div', null,
-        React.createElement('div', { style: BAR },
-          React.createElement(IconButton, { label: t.back, onClick: () => { if (!isDirty || window.confirm(t.unsaved)) onClose(); } }, ICONS.back),
-          React.createElement('span', { style: { flex: 1, minWidth: 0, fontWeight: 600, ...style.ellipsis } }, t.scriptEditor, ' ', Code(target.scene, { fontWeight: 400, color: T.label2 })),
-          isDirty && Tag(t.unsaved, T.warn),
-          React.createElement(Button, { primary: true, disabled: busy || !isDirty, onClick: () => onSave(false) }, t.save)),
-        target.conflict && React.createElement('div', { role: 'alert', style: { margin: '0 0 10px', padding: '8px 10px', borderRadius: 10, fontSize: 12, lineHeight: 1.5, border: `1px solid ${T.danger}`, background: T.card, color: T.danger } },
+        el.setSelectionRange(start, start + (lines[line - 1]?.length ?? 0));
+        el.scrollTop = Math.max(0, (line - 3) * LINE_HEIGHT);
+        if (gutterRef.current) gutterRef.current.scrollTop = el.scrollTop;
+      };
+      jumpRef.current = jumpTo;
+      // 从诊断跳转进来：选中那一行
+      useEffect(() => { if (target.jumpLine) jumpTo(target.jumpLine); }, []); // eslint-disable-line react-hooks/exhaustive-deps -- 只在打开时跑
+
+      // 行号槽只在行数或标记变化时重建：几千行的脚本敲字不该每个键重画几千个 div
+      const gutter = useMemo(() => React.createElement(LineGutter, { lines: lineCount, marks, gutterRef, onJump: (n) => jumpRef.current(n) }), [lineCount, marksKey]); // eslint-disable-line react-hooks/exhaustive-deps -- marks 由 marksKey 代表
+
+      /** 快捷插入：改内容后把光标放到插入文本末尾并保持焦点；等一帧让受控 textarea 先拿到新值。 */
+      const applyInsertion = ({ content, caret }) => {
+        setTarget((cur) => (cur ? { ...cur, content } : cur));
+        requestAnimationFrame(() => {
+          const el = ref.current;
+          if (!el) return;
+          el.focus();
+          el.setSelectionRange(caret, caret);
+        });
+      };
+      /** 插入点：textarea 里最近的选区；从没聚焦过就追加到文末。 */
+      const selection = () => {
+        const el = ref.current;
+        if (el && (everFocused.current || el.selectionStart !== el.selectionEnd)) return [el.selectionStart, el.selectionEnd];
+        return [target.content.length, target.content.length];
+      };
+      const others = scenes.filter((scene) => scene !== target.scene);
+      const menus = [
+        { key: 'background', label: t.background, items: (assets.background ?? []).map((f) => ({ value: f, label: f })), statement: (f) => `changeBg:background/${f} -next;`, align: 'left' },
+        { key: 'figure', label: t.figure, items: (assets.figure ?? []).map((f) => ({ value: f, label: f })), statement: (f) => `changeFigure:figure/${f} -left;`, align: 'left' },
+        { key: 'bgm', label: t.bgm, items: (assets.bgm ?? []).map((f) => ({ value: f, label: f })), statement: (f) => `bgm:bgm/${f};`, align: 'left' },
+        { key: 'vocal', label: t.vocal, items: (assets.vocal ?? []).map((f) => ({ value: f, label: f })), voice: true, align: 'right' },
+        { key: 'branch', label: t.branch, items: others.map((scene, index) => ({ value: scene, index, label: `${sceneLabel(scene)} · ${scene}` })), choose: true, align: 'right' },
+      ];
+      const pick = (menu, item) => {
+        const [start, end] = selection();
+        if (menu.voice) return applyInsertion(appendVoice(target.content, start, end, item.value));
+        if (menu.choose) {
+          // 第一个去向是选中的场景，第二个去向顺延取列表里的下一个；选项文字用章节标题，用户按需改
+          const next = others[(item.index + 1) % others.length];
+          const option = (scene) => `${chooseLabel(sceneLabel(scene) || t.option)}:${scene}`;
+          return applyInsertion(insertStatement(target.content, start, end, others.length > 1 ? `choose:${option(item.value)}|${option(next)};` : `choose:${option(item.value)};`));
+        }
+        applyInsertion(insertStatement(target.content, start, end, menu.statement(item.value)));
+      };
+
+      const sceneOptions = scenes.includes(target.scene) ? scenes : [target.scene, ...scenes];
+      /** 切换场景：有未保存修改先确认；取消时把下拉拨回当前文件（非受控 select，要手动复位）。 */
+      const switchScene = (e) => {
+        const next = e.target.value;
+        if (next === target.scene) return;
+        if (isDirty && !window.confirm(t.unsaved)) { e.target.value = target.scene; return; }
+        onSwitch(next);
+      };
+      const bar = React.createElement('div', { style: { ...BAR, flexWrap: 'wrap', rowGap: 6 } },
+        React.createElement(IconButton, { label: t.back, onClick: () => { if (!isDirty || window.confirm(t.unsaved)) onClose(); } }, ICONS.back),
+        React.createElement('select', { key: target.scene, defaultValue: target.scene, 'aria-label': t.scriptEditor, title: target.scene, onChange: switchScene,
+          style: { ...style.field, width: 'auto', maxWidth: 200, minWidth: 0, flex: '0 1 auto', padding: '3px 6px', fontWeight: 600 } },
+          sceneOptions.map((scene) => React.createElement('option', { key: scene, value: scene }, scene))),
+        React.createElement(IconButton, { label: t.help, onClick: () => setHelpOpen((v) => !v) }, ICONS.help),
+        React.createElement(LintPill, { errors, warnings, t, words: true, expanded: showDiag && mine.length > 0, onClick: () => setShowDiag((v) => !v) }),
+        React.createElement('span', { style: { flex: 1 } }),
+        preview
+          ? React.createElement('a', { href: preview, target: '_blank', rel: 'noopener noreferrer', title: [previewRuntime && `WebGAL ${previewRuntime}`, preview, t.openPreview].filter(Boolean).join(' · '), style: LINK_BUTTON }, ICONS.play, ' ', t.preview)
+          : React.createElement(Button, { title: t.startPreview, disabled: busy, onClick: onStartPreview }, ICONS.play, ' ', t.preview),
+        React.createElement(Button, { primary: true, disabled: busy || !isDirty, title: `${t.save} · Ctrl+S${isDirty ? ` · ${t.unsaved}` : ''}`, onClick: () => onSave(false) },
+          isDirty && React.createElement('span', { 'aria-hidden': true, style: { width: 6, height: 6, borderRadius: '50%', background: T.onColor, flex: 'none' } }), t.save),
+        helpOpen && React.createElement('div', { role: 'dialog', 'aria-label': t.help,
+          style: { position: 'absolute', top: '100%', left: 12, right: 12, zIndex: 3, marginTop: 4, padding: '4px 10px', background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, boxShadow: POPOVER_SHADOW } },
+          t.helpLines().map(([code, desc]) => React.createElement('div', { key: code, style: { padding: '5px 0', borderBottom: `1px solid ${T.border}` } },
+            React.createElement('code', { style: { display: 'block', fontFamily: MONO, fontSize: 11, color: T.accent, overflowWrap: 'anywhere' } }, code),
+            React.createElement('div', { style: { fontSize: 11, color: T.label2, marginTop: 1 } }, desc)))));
+      const editor = React.createElement('div', { style: { display: 'flex', flex: '1 1 0', minHeight: 180, marginTop: 8 } },
+        gutter,
+        React.createElement('textarea', { ref, spellCheck: false, 'aria-label': target.scene,
+          style: { ...style.textarea, width: 'auto', flex: '1 1 0', minWidth: 0, minHeight: 0, padding: '10px 10px 10px 8px', borderRadius: '0 8px 8px 0', fontFamily: MONO, fontSize: 12, lineHeight: `${LINE_HEIGHT}px`, resize: 'none', overflow: 'auto' },
+          value: target.content,
+          onFocus: () => { everFocused.current = true; },
+          onChange: (e) => setTarget((cur) => ({ ...cur, content: e.target.value })),
+          onScroll: (e) => { if (gutterRef.current) gutterRef.current.scrollTop = e.currentTarget.scrollTop; },
+          onKeyDown: (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (isDirty && !busy) onSave(false); } } }));
+
+      return React.createElement('div', { style: { display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0, minWidth: 0 } },
+        bar,
+        React.createElement('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, flex: 'none' } },
+          menus.map((menu) => React.createElement(InsertMenu, { key: menu.key, t, label: menu.label, title: `${t.insert} · ${menu.label}`, items: menu.items, align: menu.align, disabled: busy,
+            empty: menu.choose ? t.noScenes : t.noFiles(menu.key), onPick: (item) => pick(menu, item) }))),
+        target.conflict && React.createElement('div', { role: 'alert', style: { flex: 'none', margin: '8px 0 0', padding: '8px 10px', borderRadius: 10, fontSize: 12, lineHeight: 1.5, border: `1px solid ${T.danger}`, background: T.card, color: T.danger } },
           React.createElement('div', { style: { fontWeight: 600 } }, t.conflictTitle),
           React.createElement('div', { style: { color: T.label2 } }, t.conflictBody),
           React.createElement('div', { style: { ...style.row, marginTop: 6 } },
             React.createElement(Button, { onClick: onReload }, t.reloadDiscard),
             React.createElement(Button, { primary: true, disabled: busy, onClick: () => onSave(true) }, t.overwriteAnyway))),
-        React.createElement('textarea', { ref, spellCheck: false, 'aria-label': target.scene,
-          style: { ...style.textarea, minHeight: 360, padding: 10, borderRadius: 10, fontFamily: 'ui-monospace, Consolas, monospace', fontSize: 12, lineHeight: '20px' },
-          value: target.content, onChange: (e) => setTarget((cur) => ({ ...cur, content: e.target.value })),
-          onKeyDown: (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (isDirty && !busy) onSave(false); } } }),
-        React.createElement('div', { style: { fontSize: 11, color: T.label2, margin: '4px 0 8px' } }, t.saveHint),
-        mine.length > 0 && React.createElement(Card, { title: `${t.diagnostics} · ${target.scene}` },
-          mine.map((d, i) => React.createElement(Diagnostic, { key: i, d, t, onOpen: (diag) => {
-            const el = ref.current;
-            if (!el) return;
-            const lines = target.content.split('\n');
-            const start = lines.slice(0, diag.line - 1).reduce((n, l) => n + l.length + 1, 0);
-            el.focus();
-            el.setSelectionRange(start, start + (lines[diag.line - 1]?.length ?? 0));
-            el.scrollTop = Math.max(0, (diag.line - 3) * 20);
-          } }))));
+        React.createElement(ErrorBanner, { notice, t, onDismiss }),
+        editor,
+        mine.length > 0 && showDiag && React.createElement('div', { style: { flex: 'none', maxHeight: 160, overflowY: 'auto', marginTop: 8, padding: '6px 10px', border: `1px solid ${T.border}`, borderRadius: 10, background: T.card } },
+          React.createElement('div', { style: { ...style.row, marginBottom: 4 } },
+            React.createElement('span', { style: { flex: 1, ...style.cardTitle } }, `${t.diagnostics} · ${target.scene}`),
+            React.createElement(IconButton, { label: t.collapse, onClick: () => setShowDiag(false) }, ICONS.up)),
+          mine.map((d, i) => React.createElement(Diagnostic, { key: i, d, t, onOpen: (diag) => jumpTo(diag.line) }))));
     }
 
     function Panel({ sessionId, files, locale, commands, fileUpload, sidebarRight, useTabInfo }) {
@@ -725,6 +933,8 @@ window.__ModuleLoader__.load({
         // 没登记到大纲的场景文件：单独一块，保证每个脚本都能点进去
         const otherScenes = (s.scenes ?? []).filter((scene) => !chapterScenes.has(scene));
         const chapterTitle = (id) => chapters.find((c) => c.id === id)?.title || id;
+        /** 场景文件 → 人话标签（快捷插入分支时的选项文字）：登记在大纲里的用章节标题，否则用文件名。 */
+        const sceneLabel = (scene) => chapters.find((c) => c.scene === scene)?.title || chapters.find((c) => (c.scene || `${slug(c.id)}.txt`) === scene)?.title || scene.replace(/\.txt$/i, '');
         const updated = s.updatedAt ? new Date(s.updatedAt) : null;
 
         /** 预览动作：命令返回时 Host 已重写状态文件，立刻重读——不等 watch 流，顶栏按钮才会同步切到「运行中」。 */
@@ -791,7 +1001,7 @@ window.__ModuleLoader__.load({
           ? React.createElement('span', { style: style.row },
               React.createElement('a', { href: s.preview, target: '_blank', rel: 'noopener noreferrer',
                 title: [s.previewRuntime && `WebGAL ${s.previewRuntime}`, s.preview, t.openPreview].filter(Boolean).join(' · '),
-                style: { display: 'inline-flex', alignItems: 'center', gap: 5, height: 26, padding: '0 8px', borderRadius: 8, border: `1px solid ${T.border}`, background: T.card, color: T.label1, fontSize: 12, textDecoration: 'none', whiteSpace: 'nowrap', flex: 'none' } },
+                style: LINK_BUTTON },
                 React.createElement('span', { 'aria-hidden': true, style: { width: 8, height: 8, borderRadius: '50%', background: T.ok, flex: 'none' } }),
                 `:${new URL(s.preview).port}`),
               React.createElement(IconButton, { label: t.stopPreview, onClick: () => runPreview('stop') }, ICONS.stop))
@@ -862,7 +1072,10 @@ window.__ModuleLoader__.load({
             ASSET_KINDS.map((kind) => React.createElement(AssetZone, { key: kind, kind, files: assetFiles(kind), sources: s.assetSources ?? {}, accept: ACCEPT[kind], busy, t, baseUrl: s.preview, onImport: importAssets, onDelete: (rel) => deleteAsset(kind, rel) }))));
 
         const body = view === 'script' && target
-          ? React.createElement(ScriptEditor, { t, target, setTarget, diagnostics, busy, onSave: saveScript,
+          ? React.createElement(ScriptEditor, { t, target, setTarget, diagnostics, scenes: s.scenes ?? [],
+              assets: { background: assetFiles('background'), figure: assetFiles('figure'), bgm: assetFiles('bgm'), vocal: assetFiles('vocal') },
+              sceneLabel, busy, preview: s.preview, previewRuntime: s.previewRuntime, notice, onDismiss: () => setNotice(null),
+              onSave: saveScript, onSwitch: (scene) => openScript(scene), onStartPreview: () => runPreview('start'),
               onReload: () => guarded(async () => {
                 const read = await readText(files, sessionId, scenePath(dir, target.scene));
                 if (read.error) throw new Error(read.error);
@@ -870,7 +1083,7 @@ window.__ModuleLoader__.load({
               }),
               onClose: () => switchTab('overview') })
           : view === 'outline'
-            ? React.createElement(OutlineEditor, { key: outlineKey, t, story, figures: assetFiles('figure'), busy, onClose: () => switchTab('overview'),
+            ? React.createElement(OutlineEditor, { key: outlineKey, t, story, figures: assetFiles('figure'), busy, notice, onDismiss: () => setNotice(null), onClose: () => switchTab('overview'),
                 onSave: (patch, expectedHash) => guarded(async () => { await bridge.run({ a: 'story', dir, patch, expectedHash }); setView('overview'); await load(true); }) })
             : null;
 
@@ -888,17 +1101,21 @@ window.__ModuleLoader__.load({
 
       // 刷新中的旋转动画：inline style 写不了 @keyframes，整个面板只挂这一条
       const KEYFRAMES = React.createElement('style', { key: 'webgal-style' }, '@keyframes webgal-spin{to{transform:rotate(360deg)}}.webgal-spin{animation:webgal-spin 1s linear infinite}');
-      // 根容器填满宿主的 .tabBody（flex 列、overflow hidden、不滚动）：顶栏固定，主区自己滚
+      // 根容器填满宿主的 .tabBody（flex 列、overflow hidden、不滚动）：顶栏固定，主区自己滚；脚本编辑页反过来——主区不滚，编辑器撑满
       return React.createElement('div', { ref: rootRef, style: { display: 'flex', flexDirection: 'column', flex: '1 1 auto', minWidth: 0, minHeight: 0, fontSize: 13, lineHeight: 1.5, background: T.canvas, borderRadius: 12 } },
         KEYFRAMES,
-        React.createElement('div', { style: MAIN }, content));
+        React.createElement('div', { style: view === 'script' && target ? SCRIPT_MAIN : MAIN }, content));
     }
 
     return {
       inject: ['slots', 'locale', 'sidebarRightTabs', 'sidebarRight', 'remote', 'remote.workspaceFiles', 'remote.commands', 'fileUpload'],
-      // 测试用：与 src/hash.js 做一致性比对；subscribeChanges 单测“卸载时 dispose 必须绑定调用”
+      // 测试用：与 src/hash.js 做一致性比对；subscribeChanges 单测“卸载时 dispose 必须绑定调用”；
+      // 快捷插入与行号标记是纯函数，单测光标位置与错误优先
       hashText,
       subscribeChanges,
+      insertStatement,
+      appendVoice,
+      marksFrom,
       apply(ctx) {
         // 在 apply 时把要用的服务都取出来绑好，之后的回调不再碰 ctx：
         // Cordis 上下文一旦失活，ctx.xxx 会抛 "cannot get required service in inactive context"，

@@ -158,7 +158,7 @@ test('without a running preview the top bar offers start, thumbnails and audio f
 test('the outline editor renders every story field on two-row character cards and the script editor shows the dirty state and per-file diagnostics', () => {
   const status = {
     title: 'T', story: { title: 'T', premise: 'P', notes: 'N', characters: [{ id: 'soyo', name: '祥子', role: '主角', figure: 'figure/soyo.png' }], chapters: [{ id: 'ch1', title: '放学后', scene: 'chapter1.txt', summary: 'S', branches: [{ label: '去天台', to: 'ch2' }] }, { id: 'ch2' }] },
-    scenes: ['chapter1.txt'], assets: { figure: ['soyo.png', 'other.png'] }, diagnostics: [{ file: 'chapter1.txt', line: 2, severity: 'warning', code: 'ORPHAN_SCENE', message: 'orphan' }],
+    scenes: ['chapter1.txt', 'start.txt'], assets: { figure: ['soyo.png', 'other.png'], background: ['night_sky.jpg'], bgm: ['after_school.wav'], vocal: ['V3.ogg'] }, diagnostics: [{ file: 'chapter1.txt', line: 2, severity: 'warning', code: 'ORPHAN_SCENE', message: 'orphan' }],
     diagnosticsTruncated: 0, summary: { files: 1, errors: 0, warnings: 1 }, preview: 'http://127.0.0.1:7904/', updatedAt: null,
   };
   const outline = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'outline' });
@@ -172,18 +172,56 @@ test('the outline editor renders every story field on two-row character cards an
   assert.doesNotMatch(outline, /启动预览|停止预览|诊断 · |资源/, 'secondary views hide preview, diagnostics and assets');
 
   const script = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content: 'WebGAL:Hi;\n', saved: 'WebGAL:Hi;\njumpLabel:end;\n', jumpLine: 2, chapterId: null } });
-  assert.match(script, /脚本编辑/);
-  assert.match(script, /有未保存的修改/);
+  assert.match(script, /aria-label="脚本编辑"[^>]*title="chapter1\.txt"/, 'the file name is a scene picker');
+  assert.match(script, /<option value="chapter1\.txt" selected="">chapter1\.txt<\/option><option value="start\.txt">start\.txt<\/option>/, 'listing every scene file');
   assert.match(script, /WebGAL:Hi;&#x27;|WebGAL:Hi;/, 'textarea shows the scene text');
+  assert.match(script, /title="保存 · Ctrl\+S · 有未保存的修改"/, 'Ctrl+S and the dirty state live in the save tooltip');
+  assert.doesNotMatch(script, /每条语句以分号结尾，资源写/, 'no teaching copy under the editor');
+  assert.match(script, /title="语法速查"/, 'the syntax cheat sheet sits behind a ? icon');
+  // Lint 胶囊只算当前文件，带单位，是展开 / 收起诊断列表的开关；列表默认展开
+  assert.match(script, /<button type="button" title="0 个错误, 1 个警告" aria-expanded="true"[^>]*><span[^>]*><svg.*?<\/svg>0<\/span><span[^>]*><svg.*?<\/svg>1 个警告<\/span><\/button>/);
   assert.match(script, /chapter1\.txt:2/, 'diagnostics filtered to the open scene');
-  assert.match(script, /Ctrl\+S/, 'save hint');
+  assert.match(script, /title="收起"/, 'the list can be collapsed');
+  // 行号槽：与 textarea 同行高；第 2 行有警告 → 标黄
+  assert.match(script, /aria-hidden="true" style="[^"]*line-height:20px[^"]*"><div style="[^"]*">1<\/div><div style="[^"]*state-warn-primary[^"]*">2<\/div><\/div>/, 'gutter numbers with the warning line tinted');
+  // 快捷插入条（加号是图标，title 说明用途）与预览
+  for (const label of ['背景', '立绘', 'BGM', '语音', '分支']) assert.match(script, new RegExp(`title="插入 · ${label}"[^>]*><svg.*?</svg> ${label}</button>`), label);
+  assert.match(script, /<a href="http:\/\/127\.0\.0\.1:7904\/" target="_blank"[^>]*>.*?预览<\/a>/, 'a running preview is one click away from the editor');
+  // 全高度布局：主区不滚，编辑器吃掉剩余高度
+  assert.match(script, /display:flex;flex-direction:column;flex:1 1 auto;min-width:0;min-height:0;overflow:hidden/, 'script view: the main area does not scroll');
+  assert.match(script, /flex:1 1 0;min-height:180px;margin-top:8px"><div aria-hidden="true"/, 'the editor row takes the remaining height, gutter on the left');
   assert.doesNotMatch(script, /Agent 改了这个文件/, 'no conflict banner without a conflict');
-  assert.doesNotMatch(script, /启动预览|停止预览/, 'the script editor shows only its own bar, editor and diagnostics');
+  assert.doesNotMatch(script, /启动预览|停止预览/, 'no overview controls leak into the editor');
 
   const conflict = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content: 'WebGAL:mine;\n', saved: 'WebGAL:Hi;\n', hash: 'x', conflict: true } });
   assert.match(conflict, /Agent 改了这个文件/);
   assert.match(conflict, /重新加载（丢弃我的修改）/);
   assert.match(conflict, /仍然覆盖/);
+});
+
+test('insertStatement keeps the inserted statement on its own line and reports the caret right after it', () => {
+  const { insertStatement } = loadClientSpec().factory(requireReact);
+  // 光标在行中：前后各补一个换行，光标落在插入文本之后（末尾补的换行不算）
+  assert.deepEqual(insertStatement('a;b;c', 2, 2, 'X;'), { content: 'a;\nX;\nb;c', caret: 5 });
+  // 替换选区时保留选区后面的内容
+  assert.deepEqual(insertStatement('a;OLD;b;', 2, 5, 'X;'), { content: 'a;\nX;\n;b;', caret: 5 });
+  // 行首 / 文末 / 空文本：不补多余的换行
+  assert.deepEqual(insertStatement('\nfoo;', 0, 0, 'X;'), { content: 'X;\nfoo;', caret: 2 });
+  assert.deepEqual(insertStatement('a;', 2, 2, 'X;'), { content: 'a;\nX;', caret: 5 });
+  assert.deepEqual(insertStatement('', 0, 0, 'X;'), { content: 'X;', caret: 2 });
+});
+
+test('appendVoice attaches -file to the current dialogue line before its semicolon, or starts a statement', () => {
+  const { appendVoice } = loadClientSpec().factory(requireReact);
+  assert.deepEqual(appendVoice('WebGAL:Hi;\nnext;', 5, 5, 'v.ogg'), { content: 'WebGAL:Hi -v.ogg;\nnext;', caret: 16 });
+  assert.deepEqual(appendVoice('WebGAL:Hi ;', 0, 0, 'v.ogg'), { content: 'WebGAL:Hi  -v.ogg;', caret: 17 }, 'semicolon after trailing spaces still marks the insertion point');
+  assert.deepEqual(appendVoice('label:x\n', 7, 7, 'v.ogg'), { content: 'label:x\n-v.ogg;\n', caret: 15 }, 'a line without a semicolon gets a standalone statement');
+});
+
+test('marksFrom lets an error win over a warning on the same line', () => {
+  const { marksFrom } = loadClientSpec().factory(requireReact);
+  assert.deepEqual(marksFrom([{ line: 3, severity: 'warning' }, { line: 3, severity: 'error' }, { line: 5, severity: 'warning' }]), { 3: 'error', 5: 'warning' });
+  assert.deepEqual(marksFrom([{ line: 1, severity: 'error' }, { line: 1, severity: 'warning' }]), { 1: 'error' });
 });
 
 /** 用状态注入做服务端渲染：第 n 个 useState（Panel 自己的 hook 顺序）用 overrides[n] 替代初值。 */
@@ -240,7 +278,15 @@ test('static review guards: theme tokens exist, one grid only in the wide branch
   assert.match(src, /const fill = primary \? T\.accent : T\.card/);
   assert.match(src, /canvas: 'var\(--dsw-alias-bg-layer-2/);
   assert.match(src, /card: 'var\(--dsw-alias-bg-layer-1/);
-  assert.equal(src.split('\n').filter((l) => l.includes('T.label3')).length, 2, 'tertiary label only on idle trash icons and the image placeholder');
+  assert.equal(src.split('\n').filter((l) => l.includes('T.label3')).length, 3, 'tertiary label only on idle trash icons, the image placeholder and gutter numbers');
+  // 脚本编辑器：行号槽与 textarea 共用一个行高常量，滚动同步走 scrollTop，主区不滚；语音用 -file 参数而不是自造的 vocal: 指令
+  assert.ok(!/saveHint/.test(src), 'no teaching copy under the editor');
+  assert.ok((src.match(/lineHeight: `\$\{LINE_HEIGHT\}px`/g) ?? []).length >= 2, 'textarea and gutter share one line height');
+  assert.match(src, /gutterRef\.current\.scrollTop = e\.currentTarget\.scrollTop/, 'the gutter follows the textarea scroll');
+  assert.match(src, /const SCRIPT_MAIN = \{ display: 'flex', flexDirection: 'column', flex: '1 1 auto', minWidth: 0, minHeight: 0, overflow: 'hidden'/, 'script view: the main area does not scroll');
+  assert.ok(!/vocal:\$\{/.test(src), 'voice is the -file parameter on a dialogue line, never a made-up vocal: command');
+  assert.match(src, /changeBg:background\/\$\{f\} -next;/);
+  assert.match(src, /changeFigure:figure\/\$\{f\} -left;/);
   // 单列是默认布局；唯一的 grid 出现在“宽容器且在概览”的分支里
   const grids = src.split('\n').filter((line) => /gridTemplateColumns/.test(line));
   assert.equal(grids.length, 1);
