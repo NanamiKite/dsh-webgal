@@ -52,8 +52,11 @@ export function refreshStatus(projectDir, { preview } = {}) {
     assetSources: Object.fromEntries(listAssets(projectDir).assets.flatMap((a) => (a.meta?.source ? [[`${a.dir}/${a.path}`, a.meta.source]] : []))),
     // assets_meta.json 的描述，面板在条目第二行显示
     assetDescriptions: Object.fromEntries(listAssets(projectDir).assets.flatMap((a) => (a.meta?.description ? [[`${a.dir}/${a.path}`, a.meta.description]] : []))),
-    // 每个资源被多少条剧本语句引用（与 linter 同一套 ASSET_COMMANDS 规则）：面板显示「n 处引用 / 未使用」，删除时提示
+    // 每个资源被哪些语句引用：{ "<dir>/<file>": [{ scene, line }] }（与 linter 同一套 ASSET_COMMANDS 规则）：
+    // 面板显示「n 处引用 / 未使用」，点击跳到对应场景行，清理未用素材时按长度为 0 判定
     assetRefs: lint.assetRefs,
+    // 只读剧情分支图（节点 / 边 / 分层坐标 / 断链），Host 算好下发，浏览器半侧不重复实现
+    storyGraph: lint.storyGraph,
     diagnostics: lint.diagnostics.slice(0, MAX_DIAGNOSTICS),
     diagnosticsTruncated: Math.max(0, lint.diagnostics.length - MAX_DIAGNOSTICS),
     summary: lint.summary,

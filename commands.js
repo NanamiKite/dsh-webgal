@@ -93,12 +93,24 @@ export function createCommands({ ctx, config, preview, assets }) {
       const summary = lint.diagnostics.length === 0 ? 'no issues' : `${lint.summary.errors} errors, ${lint.summary.warnings} warnings`;
       return `Wrote game/scene/${sceneFile}: ${summary}.`;
     },
-    async asset({ kind, name, overwrite, replace, delete: target }, root, attachments) {
+    async asset({ kind, name, overwrite, replace, delete: target, cleanup }, root, attachments) {
       if (target) {
         // 删除素材（面板卡片上的垃圾桶）；不需要附件
         await assets.remove(root, { kind, path: target });
         refresh(root);
         return `Deleted game/${target}.`;
+      }
+      if (Array.isArray(cleanup)) {
+        // 批量清理未用素材（面板「清理未用」）：每个路径自带头目录（background/x.jpg），kind 由目录推出来；不需要附件。
+        // 一个失败不回滚前面的（文件系统操作，逐个报）；返回成功 / 失败清单
+        const done = [];
+        const failed = [];
+        for (const rel of cleanup) {
+          const [dir] = String(rel).split('/');
+          try { await assets.remove(root, { kind: dir, path: rel }); done.push(rel); } catch (error) { failed.push(`${rel}: ${error.message}`); }
+        }
+        refresh(root);
+        return `Deleted ${done.length} unused asset${done.length === 1 ? '' : 's'}${done.length ? `: ${done.join(', ')}` : ''}.${failed.length ? ` Failed: ${failed.join('; ')}` : ''}`;
       }
       const block = attachments.find(a => a.type === 'file');
       if (!block) throw new Error('webgal asset needs one uploaded file attachment.');

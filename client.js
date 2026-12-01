@@ -77,6 +77,9 @@ window.__ModuleLoader__.load({
         scriptEditor: '脚本编辑', preview: '预览', help: '语法速查', collapse: '收起',
         showStage: '显示舞台', hideStage: '收起舞台', stageLabel: (line) => `第 ${line} 行的舞台`, noBackground: '无背景',
         missingAsset: (file) => `缺图 ${file}`, jumpTo: (target) => `跳到 ${target}`, noTarget: '未指定去向',
+        refsTitle: (n) => `${n} 处引用，点击跳转`, refsLine: (scene, line) => `${scene} : L${line}`,
+        cleanupUnused: (n) => `清理未用 (${n})`, cleanupTitle: '清理未使用的素材', cleanupBody: '以下素材没有被任何剧本引用，删除后可随时重新上传。默认全选，可取消勾选保留。', cleanupConfirm: (n) => `删除选中的 ${n} 个文件`, cleanupNone: '没有未使用的素材',
+        graphLabel: '剧情分支图', graphToggle: '分支图', graphOrphan: '孤立：从入口不可达', graphMissing: '缺失：磁盘上没有这个文件', graphEnding: '终幕',
         prevLine: '上一行', nextLine: '下一行', playFrom: '从此幕试玩', playFromLineLabel: '从此行试玩', playFromLine: (line) => `从第 ${line} 行开始试玩`, audioTab: '音频', slot: '槽位',
         dragPreview: '拖动调整预览高度 · 双击恢复默认',
         branchLabels: '本文件的 label', branchScenes: '其他场景', noLabels: '还没有 label: 行',
@@ -134,6 +137,9 @@ window.__ModuleLoader__.load({
         scriptEditor: 'Script editor', preview: 'Preview', help: 'Syntax cheat sheet', collapse: 'Collapse',
         showStage: 'Show stage', hideStage: 'Hide stage', stageLabel: (line) => `Stage at line ${line}`, noBackground: 'No background',
         missingAsset: (file) => `Missing ${file}`, jumpTo: (target) => `Go to ${target}`, noTarget: 'No target',
+        refsTitle: (n) => `${n} references — click to jump`, refsLine: (scene, line) => `${scene} : L${line}`,
+        cleanupUnused: (n) => `Clean unused (${n})`, cleanupTitle: 'Clean unused assets', cleanupBody: 'These assets are not referenced by any script; you can upload them again any time. All selected by default — untick to keep one.', cleanupConfirm: (n) => `Delete ${n} selected`, cleanupNone: 'No unused assets',
+        graphLabel: 'Story branch graph', graphToggle: 'Graph', graphOrphan: 'orphan: unreachable from the entry', graphMissing: 'missing: not on disk', graphEnding: 'end',
         prevLine: 'Previous line', nextLine: 'Next line', playFrom: 'Play from this scene', playFromLineLabel: 'Play from this line', playFromLine: (line) => `Play from line ${line}`, audioTab: 'Audio', slot: 'Slot',
         dragPreview: 'Drag to resize the preview · double-click to reset',
         branchLabels: 'Labels in this file', branchScenes: 'Other scenes', noLabels: 'No label: lines yet',
@@ -748,7 +754,34 @@ window.__ModuleLoader__.load({
      * hover 浮现「替换 / 删除」。第一行：缩略图（背景 16:9、立绘棋盘格；点击放大）或试听钮、文件名、来源标签同行；
      * 第二行吃掉右侧空白：assets_meta.json 的描述 + 引用次数（未使用淡灰），超长省略号。音频的 占位 标签与文件名同行，不再另起一行。
      */
-    function AssetCard({ kind, file, source, description, refs, t, disabled, baseUrl, version, onReplace, onDelete, onEnlarge }) {
+    /**
+     * 资源引用入口（refs 是 Host 下发的 [{ scene, line }]，缺省 / 空数组表示未使用）：
+     * 0 → 淡灰「未使用」；1 → 主色链接「1 处引用」，点开对应场景并把光标放到那一行（舞台随之停在该帧）；
+     * N → 按钮「N 处引用」弹出浮层逐条列出 `scene : L行`（附该行精简指令），点一条跳过去；点外面 / Esc 关闭。
+     */
+    function RefLinks({ sites, previews, t, onJump }) {
+      const [open, setOpen] = useState(false);
+      const ref = useRef(null);
+      const n = sites?.length ?? 0;
+      useEffect(() => {
+        if (!open || typeof document === 'undefined') return;
+        const onDown = (e) => { if (!ref.current?.contains(e.target)) setOpen(false); };
+        document.addEventListener('mousedown', onDown);
+        return () => document.removeEventListener('mousedown', onDown);
+      }, [open]);
+      if (n === 0) return React.createElement('span', { style: { color: T.label3 } }, t.unused);
+      if (n === 1) return React.createElement('button', { type: 'button', title: `${sites[0].scene} : L${sites[0].line}`, onClick: (e) => { e.stopPropagation(); onJump(sites[0]); }, style: LINK_INLINE }, t.refs(1));
+      return React.createElement('span', { ref, style: { position: 'relative', display: 'inline-flex' }, onKeyDown: (e) => { if (e.key === 'Escape') setOpen(false); } },
+        React.createElement('button', { type: 'button', title: t.refsTitle(n), 'aria-expanded': open, onClick: (e) => { e.stopPropagation(); setOpen((v) => !v); }, style: LINK_INLINE }, t.refs(n)),
+        open && React.createElement('div', { role: 'menu', 'aria-label': t.refsTitle(n),
+          style: { position: 'absolute', top: '100%', left: 0, right: 'auto', zIndex: 3, marginTop: 4, minWidth: 220, maxWidth: 280, maxHeight: 200, overflowY: 'auto', padding: 4, background: T.card, border: `1px solid ${T.border}`, borderRadius: 8, boxShadow: POPOVER_SHADOW } },
+          sites.map((site, i) => React.createElement(MenuItem, { key: `${site.scene}:${site.line}`, onClick: () => { setOpen(false); onJump(site); } },
+            React.createElement('span', { style: { fontFamily: MONO, fontSize: 11 } }, `${site.scene} : L${site.line}`),
+            previews?.[`${site.scene}:${site.line}`] && React.createElement('span', { style: { color: T.label2, marginLeft: 6, fontSize: 11 } }, previews[`${site.scene}:${site.line}`])))));
+    }
+    const LINK_INLINE = { font: 'inherit', fontSize: 11, border: 'none', background: 'transparent', color: T.accent, cursor: 'pointer', padding: 0, textDecoration: 'none', whiteSpace: 'nowrap' };
+
+    function AssetCard({ kind, file, source, description, refs, previews, t, disabled, baseUrl, version, onReplace, onDelete, onEnlarge, onJumpRef }) {
       const rel = `${kind}/${file}`;
       const [over, setOver] = useState(false);
       const [hover, setHover] = useState(false);
@@ -765,7 +798,7 @@ window.__ModuleLoader__.load({
           : placeholderThumb)
         : React.createElement(AudioButton, { url, t });
       const stop = (fn) => (e) => { e.stopPropagation(); fn(); };
-      const meta = description ? (refs > 0 ? `${description} · ${t.refs(refs)}` : refs === 0 ? `${description} · ${t.unused}` : description) : (refs > 0 ? t.refs(refs) : refs === 0 ? t.unused : '');
+      const n = refs?.length ?? 0;
       return React.createElement('div', { role: 'button', tabIndex: 0, title: `${t.replaceHint}: ${rel}`, 'aria-label': rel,
         onDragOver: (e) => { e.preventDefault(); e.stopPropagation(); if (!disabled) setOver(true); }, onDragLeave: leaveWhenOutside(setOver),
         onDrop: (e) => { e.preventDefault(); e.stopPropagation(); setOver(false); if (e.dataTransfer.files.length) onReplace(rel, e.dataTransfer.files); },
@@ -778,7 +811,10 @@ window.__ModuleLoader__.load({
           React.createElement('div', { style: { ...style.row, gap: 6 } },
             Code(file, { color: T.label1 }),
             source === 'placeholder' && Tag(t.placeholder, T.warn)),
-          meta && React.createElement('div', { title: meta, style: { ...style.ellipsis, fontSize: 11, color: T.label2, marginTop: 1 } }, meta)),
+          (description || refs) && React.createElement('div', { style: { ...style.row, gap: 4, fontSize: 11, marginTop: 1, minWidth: 0 } },
+            description && React.createElement('span', { title: description, style: { ...style.ellipsis, color: T.label2 } }, description),
+            description && n !== 0 && React.createElement('span', { style: { color: T.label2 } }, '·'),
+            React.createElement(RefLinks, { sites: refs, previews, t, onJump: onJumpRef }))),
         React.createElement('div', { style: { ...style.row, gap: 2, flex: 'none', opacity: hover || over ? 1 : 0, pointerEvents: hover ? 'auto' : 'none' } },
           React.createElement(IconButton, { label: t.replace, disabled, onClick: stop(() => inputRef.current?.click()) }, ICONS.swap),
           React.createElement(IconButton, { label: t.deleteAsset, tone: 'danger', disabled, onClick: stop(() => onDelete(rel)) }, ICONS.trash)),
@@ -791,7 +827,7 @@ window.__ModuleLoader__.load({
      * 一个素材分类：空的时候整块是投放区（居中一句拖拽提示，点一下选文件）；
      * 有文件时外框细实线、只在拖拽经过时变蓝色虚线，标题栏右侧一个紧凑的「+」。
      */
-    function AssetZone({ kind, files, sources, descriptions, refs, mtimes, accept, busy, t, onImport, baseUrl, onDelete, onEnlarge }) {
+    function AssetZone({ kind, files, sources, descriptions, refs, previews, mtimes, accept, busy, t, onImport, baseUrl, onDelete, onEnlarge, onJumpRef }) {
       const [over, setOver] = useState(false);
       const inputRef = useRef(null);
       const empty = files.length === 0;
@@ -814,8 +850,8 @@ window.__ModuleLoader__.load({
                 React.createElement('strong', null, kind), React.createElement('span', { style: style.muted }, `· ${files.length}`),
                 React.createElement('span', { style: { flex: 1 } }),
                 React.createElement(IconButton, { label: `${t.addFile} · ${kind}`, onClick: pick, disabled: busy }, ICONS.plus)),
-              files.map((file) => React.createElement(AssetCard, { key: file, kind, file, source: sources[`${kind}/${file}`], description: descriptions?.[`${kind}/${file}`], refs: refs?.[`${kind}/${file}`] ?? null, t, disabled: busy, baseUrl, version: mtimes?.[`${kind}/${file}`],
-                onReplace: (rel, list) => onImport(kind, list, rel), onDelete, onEnlarge }))));
+              files.map((file) => React.createElement(AssetCard, { key: file, kind, file, source: sources[`${kind}/${file}`], description: descriptions?.[`${kind}/${file}`], refs: refs?.[`${kind}/${file}`] ?? [], previews, t, disabled: busy, baseUrl, version: mtimes?.[`${kind}/${file}`],
+                onReplace: (rel, list) => onImport(kind, list, rel), onDelete, onEnlarge, onJumpRef }))));
     }
 
     /** 大纲编辑：整个 story 作为一次 patch 提交（数组整体替换，与 webgal_story 的语义一致）。 */
@@ -1128,7 +1164,7 @@ window.__ModuleLoader__.load({
         setCursorLine((cur) => (cur === line ? cur : line));
       };
 
-      /** 光标选中整行，并把 textarea 和行号槽一起滚到那一行附近。 */
+      /** 光标选中整行，并把 textarea 和行号槽一起滚到那一行居中（上下各留半屏，长文件里也一眼能看到上下文）。 */
       const jumpTo = (line) => {
         const el = ref.current;
         if (!el) return;
@@ -1136,8 +1172,10 @@ window.__ModuleLoader__.load({
         const start = lines.slice(0, line - 1).reduce((n, l) => n + l.length + 1, 0);
         el.focus();
         el.setSelectionRange(start, start + (lines[line - 1]?.length ?? 0));
-        el.scrollTop = Math.max(0, (line - 3) * LINE_HEIGHT);
+        // 10px 上内边距 + 该行顶部位置 - 可视高度的一半 + 半行，让目标行落在视口中央；滚不动时钳到 0
+        el.scrollTop = Math.max(0, 10 + (line - 1) * LINE_HEIGHT - (el.clientHeight - LINE_HEIGHT) / 2);
         if (gutterRef.current) gutterRef.current.scrollTop = el.scrollTop;
+        if (layerRef.current) layerRef.current.scrollTop = el.scrollTop;
       };
       jumpRef.current = jumpTo;
       // 从诊断跳转进来：选中那一行
@@ -1381,6 +1419,90 @@ window.__ModuleLoader__.load({
     /** 状态条的浅灰圆角胶囊（无硬边框）。 */
     const PILL_SOFT = { padding: '1px 8px', borderRadius: 999, background: T.row, color: T.label1, fontSize: 11, lineHeight: '16px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 180 };
 
+    /**
+     * 只读剧情分支图（原生 SVG，无图布局库）。图由 Host 的 buildStoryGraph 算好：节点带 layer / column，边带 label / broken。
+     * 自上而下分层：节点 150×44，横间距 24，层间距 64；viewBox 按网格尺寸自适应，width: 100% 居中。
+     * 视觉：圆角矩形卡片（标题 + 小字文件名）；入口左侧主色竖条，终幕极淡「终幕」徽标，孤立节点琥珀虚线边框，缺失节点灰虚线；
+     * 连线是从下边中点到上边中点的三次贝塞尔 + 箭头，断链红色虚线；hover 节点：高亮它及其直接邻居与连线，其余降到 0.25 透明；
+     * 边标签（选项文案）只在 hover 时以 <title> 提示，不常驻避免重叠。点击节点进入对应脚本。
+     */
+    function StoryGraph({ graph, t, onOpen }) {
+      const [hover, setHover] = useState(null);
+      if (!graph || graph.nodes.length === 0) return null;
+      const { nodes, edges, width, height, nodeWidth: W, nodeHeight: H, gapX, gapY } = graph;
+      const PAD = 8;
+      const pos = (n) => ({ x: PAD + n.column * (W + gapX), y: PAD + n.layer * (H + gapY) });
+      const byId = Object.fromEntries(nodes.map((n) => [n.id, n]));
+      // hover 的邻居集合：自身 + 直连的上下游节点 + 这些边
+      const focus = hover ? new Set([hover, ...edges.filter((e) => e.from === hover || e.to === hover).flatMap((e) => [e.from, e.to])]) : null;
+      const dimNode = (id) => (focus && !focus.has(id) ? 0.25 : 1);
+      const dimEdge = (e) => (focus ? (e.from === hover || e.to === hover ? 1 : 0.12) : 1);
+      const arrow = React.createElement('defs', { key: 'defs' },
+        React.createElement('marker', { id: 'webgal-arrow', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' },
+          React.createElement('path', { d: 'M0 0L10 5L0 10z', fill: 'currentColor' })),
+        React.createElement('marker', { id: 'webgal-arrow-broken', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' },
+          React.createElement('path', { d: 'M0 0L10 5L0 10z', fill: T.danger })));
+      const paths = edges.map((e, i) => {
+        const a = pos(byId[e.from]);
+        const b = pos(byId[e.to]);
+        const x1 = a.x + W / 2; const y1 = a.y + H;
+        const x2 = b.x + W / 2; const y2 = b.y;
+        const dy = Math.max(24, (y2 - y1) / 2);
+        const d = `M${x1},${y1} C${x1},${y1 + dy} ${x2},${y2 - dy} ${x2},${y2}`;
+        const color = e.broken ? T.danger : 'currentColor';
+        return React.createElement('g', { key: i, style: { color, opacity: dimEdge(e), transition: 'opacity .12s' } },
+          React.createElement('path', { d, fill: 'none', stroke: color, strokeWidth: 1.5, strokeDasharray: e.broken ? '4 3' : undefined, markerEnd: `url(#${e.broken ? 'webgal-arrow-broken' : 'webgal-arrow'})` }),
+          React.createElement('title', null, `${e.label}  (${e.from} → ${e.to})`));
+      });
+      const rects = nodes.map((n) => {
+        const { x, y } = pos(n);
+        const stroke = !n.exists ? T.label3 : n.isOrphan ? T.warn : n.isStart ? T.accent : T.border;
+        const dash = !n.exists || n.isOrphan ? '4 3' : undefined;
+        return React.createElement('g', { key: n.id, role: 'button', tabIndex: 0, 'aria-label': t.openScene(n.file),
+          onClick: () => onOpen(n.file), onKeyDown: (ev) => { if (ev.key === 'Enter') onOpen(n.file); },
+          onMouseEnter: () => setHover(n.id), onMouseLeave: () => setHover(null), style: { cursor: 'pointer', opacity: dimNode(n.id), transition: 'opacity .12s' } },
+          React.createElement('title', null, `${n.title} · ${n.file}${n.isOrphan ? ` · ${t.graphOrphan}` : ''}${!n.exists ? ` · ${t.graphMissing}` : ''}`),
+          React.createElement('rect', { x, y, width: W, height: H, rx: 8, ry: 8, fill: T.card, stroke, strokeWidth: 1.5, strokeDasharray: dash }),
+          n.isStart && React.createElement('rect', { x: x + 1.5, y: y + 8, width: 3, height: H - 16, rx: 1.5, fill: T.accent }),
+          React.createElement('text', { x: x + 10, y: y + 18, fontSize: 11, fontWeight: 600, fill: n.exists ? T.label1 : T.label3, style: { pointerEvents: 'none' } }, truncate(n.title, 14)),
+          React.createElement('text', { x: x + 10, y: y + 33, fontSize: 9.5, fill: T.label3, fontFamily: MONO, style: { pointerEvents: 'none' } }, n.file),
+          n.isEnding && React.createElement('g', null,
+            React.createElement('rect', { x: x + W - 32, y: y + 5, width: 26, height: 13, rx: 6.5, fill: T.row }),
+            React.createElement('text', { x: x + W - 19, y: y + 14.5, fontSize: 8.5, fill: T.label2, textAnchor: 'middle', style: { pointerEvents: 'none' } }, t.graphEnding)));
+      });
+      return React.createElement('svg', { viewBox: `0 0 ${width + PAD * 2} ${height + PAD * 2}`, width: '100%', style: { display: 'block', margin: '0 auto', color: T.label3, userSelect: 'none' }, role: 'img', 'aria-label': t.graphLabel },
+        arrow, ...paths, ...rects);
+    }
+    const truncate = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+
+    /** 「清理未用」确认浮层：列出未引用的文件（分类 + 是否占位），默认全选可取消；确认后批量删除。点外面 / Esc 关闭。 */
+    function CleanupPopover({ items, t, busy, onConfirm, onClose }) {
+      const [picked, setPicked] = useState(() => new Set(items.map((i) => i.rel)));
+      const ref = useRef(null);
+      useEffect(() => {
+        if (typeof document === 'undefined') return;
+        const onDown = (e) => { if (!ref.current?.contains(e.target)) onClose(); };
+        document.addEventListener('mousedown', onDown);
+        return () => document.removeEventListener('mousedown', onDown);
+      }, [onClose]);
+      const toggle = (rel) => setPicked((cur) => { const next = new Set(cur); if (next.has(rel)) next.delete(rel); else next.add(rel); return next; });
+      return React.createElement('div', { ref, role: 'dialog', 'aria-label': t.cleanupTitle, onKeyDown: (e) => { if (e.key === 'Escape') onClose(); },
+        style: { position: 'absolute', top: '100%', right: 0, zIndex: 3, marginTop: 4, width: 'min(320px, 90vw)', padding: 10, background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, boxShadow: POPOVER_SHADOW } },
+        React.createElement('div', { style: { fontWeight: 600, fontSize: 12 } }, t.cleanupTitle),
+        React.createElement('div', { style: { fontSize: 11, color: T.label2, margin: '4px 0 8px', lineHeight: 1.5 } }, t.cleanupBody),
+        items.length === 0
+          ? React.createElement('div', { style: style.muted }, t.cleanupNone)
+          : React.createElement('div', { style: { maxHeight: 220, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 2 } },
+              items.map((item) => React.createElement('label', { key: item.rel, style: { display: 'flex', alignItems: 'center', gap: 6, padding: '3px 4px', borderRadius: 6, fontSize: 11, cursor: 'pointer', minWidth: 0 } },
+                React.createElement('input', { type: 'checkbox', checked: picked.has(item.rel), onChange: () => toggle(item.rel), style: { flex: 'none' } }),
+                React.createElement('span', { style: { color: T.label3, width: 64, flex: 'none' } }, item.kind),
+                React.createElement('span', { style: { ...style.ellipsis, color: T.label1 } }, item.file),
+                item.placeholder && Tag(t.placeholder, T.warn)))),
+        React.createElement('div', { style: { ...style.row, marginTop: 8, justifyContent: 'flex-end' } },
+          React.createElement(Button, { onClick: onClose }, t.cancel),
+          React.createElement(Button, { primary: true, disabled: busy || picked.size === 0, onClick: () => onConfirm(items.filter((i) => picked.has(i.rel)).map((i) => i.rel)) }, t.cleanupConfirm(picked.size))));
+    }
+
     function Panel({ sessionId, files, locale, commands, fileUpload, sidebarRight, useTabInfo }) {
       const t = strings(locale);
       const [state, setState] = useState({ phase: 'loading' });
@@ -1395,6 +1517,8 @@ window.__ModuleLoader__.load({
       const [highlight, setHighlight] = useState(null); // 被分支胶囊 hover 指向的章节行
       const [outlineSeed, setOutlineSeed] = useState(null); // 「新建章节 / 添加人物」：大纲编辑器初始草稿追加一条并聚焦
       const [lightbox, setLightbox] = useState(null); // 大图预览：{ url, kind, name }
+      const [cleanupOpen, setCleanupOpen] = useState(false); // 「清理未用」确认浮层
+      const [graphOpen, setGraphOpen] = useState(null); // 剧情分支图折叠状态：null = 默认（节点 ≥ 2 展开）
       const rootRef = useRef(null);
       // 宿主框架注入的 useTabInfo() 返回当前页签记录；tab.actions.bindCommands 把刷新挂到 page.refresh 快捷键
       const tabInfo = useTabInfo?.();
@@ -1492,8 +1616,12 @@ window.__ModuleLoader__.load({
           if (d.severity === 'error') entry.errors += 1; else entry.warnings += 1;
         }
         const chapterTitle = (id) => chapters.find((c) => c.id === id)?.title || id;
-        // 资源引用计数与描述（快照 assetRefs / assetDescriptions）：条目第二行「描述 · n 处引用」，删除时提示引用数
-        const assetRefs = s.assetRefs ?? {};
+        // 资源引用位置（快照 assetRefs：{ "<dir>/<file>": [{ scene, line }] }）。兼容旧的纯计数快照：数字视为 n 处但无位置
+        const assetRefs = Object.fromEntries(Object.entries(s.assetRefs ?? {}).map(([key, value]) => [key, Array.isArray(value) ? value : (typeof value === 'number' && value > 0 ? Array.from({ length: value }, () => ({ scene: null, line: null })) : [])]));
+        const refCount = (rel) => assetRefs[rel]?.length ?? 0;
+        // 未使用素材：有文件、0 处引用；「清理未用」按钮 / 确认浮层按分类列出，默认全选
+        const unusedAssets = ASSET_KINDS.flatMap((kind) => assetFiles(kind).map((file) => ({ rel: `${kind}/${file}`, kind, file, placeholder: (s.assetSources ?? {})[`${kind}/${file}`] === 'placeholder' })).filter(({ rel }) => refCount(rel) === 0));
+        const refSitesOf = (rel) => assetRefs[rel] ?? [];
         const assetDescriptions = s.assetDescriptions ?? {};
         /** 场景文件 → 人话标签（快捷插入分支时的选项文字）：登记在大纲里的用章节标题，否则用文件名。 */
         const sceneLabel = (scene) => chapters.find((c) => c.scene === scene)?.title || chapters.find((c) => (c.scene || `${slug(c.id)}.txt`) === scene)?.title || scene.replace(/\.txt$/i, '');
@@ -1552,9 +1680,13 @@ window.__ModuleLoader__.load({
         }, /^CONFLICT:/);
         /** 删除素材：被剧本引用时确认框直接说出有几处（删了会报 ASSET_NOT_FOUND），没引用就是普通确认。 */
         const deleteAsset = (kind, rel) => {
-          const n = assetRefs[rel] ?? null;
+          const n = refCount(rel);
           if (window.confirm(n > 0 ? t.deleteAskRef(rel, n) : t.deleteAsk(rel))) guarded(async () => { await bridge.run({ a: 'asset', dir, kind, delete: rel }); await load(true); });
         };
+        /** 批量清理未用素材（确认浮层勾选后的路径列表）：一条 cleanup 命令，Host 逐个删并回报。 */
+        const cleanupUnused = (rels) => guarded(async () => { await bridge.run({ a: 'asset', dir, cleanup: rels }); setCleanupOpen(false); await load(true); });
+        /** 资源引用跳转：打开对应场景的脚本编辑并把光标放到那一行（编辑器会把目标行滚到视口中央，舞台随之停在该帧）。 */
+        const jumpToRef = ({ scene, line }) => { if (scene) openScript(scene, { jumpLine: line ?? null }); };
         const popOut = () => {
           if (!sidebarRight || !tabInfo?.tab?.id) return;
           const w = Math.min(1360, window.innerWidth - 80);
@@ -1643,7 +1775,14 @@ window.__ModuleLoader__.load({
                   ch.summary && React.createElement('div', { style: { color: T.label2, fontSize: 12, marginTop: 2 } }, ch.summary),
                   branches.length > 0 && React.createElement('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 } }, branches)));
             });
-        const chapterCard = React.createElement(Card, { title: `${t.chapters} · ${chapters.length}`, actions: React.createElement(IconButton, { label: t.newChapter, onClick: () => switchTab('outline', { addChapter: true }) }, ICONS.plus) }, chapterRows);
+        // 剧情分支图：Host 下发的 storyGraph；折叠状态记忆（null = 默认：节点 ≥ 2 展开）
+        const graph = s.storyGraph ?? null;
+        const graphShown = graph && (graphOpen ?? graph.nodes.length >= 2);
+        const chapterCard = React.createElement(Card, { title: `${t.chapters} · ${chapters.length}`, actions: React.createElement('div', { style: style.row },
+            graph && graph.nodes.length > 0 && React.createElement(IconButton, { label: graphShown ? t.collapse : t.graphToggle, onClick: () => setGraphOpen(!graphShown) }, graphShown ? ICONS.up : ICONS.stage),
+            React.createElement(IconButton, { label: t.newChapter, onClick: () => switchTab('outline', { addChapter: true }) }, ICONS.plus)) },
+          graphShown && React.createElement(StoryGraph, { graph, t, onOpen: (file) => openScript(file) }),
+          chapterRows);
         const otherCard = React.createElement(OtherScenesCard, { t, scenes: otherScenes, lines: s.sceneLines, issues, busy, onOpen: (scene) => openScript(scene), onPlay: playFrom, onCreate: createScene });
         const figureFiles = new Set(assetFiles('figure'));
         // 人物卡片：行可点 → 大纲页并滚到该条目；标题栏 + → 大纲页追加一条空人物并聚焦
@@ -1659,9 +1798,15 @@ window.__ModuleLoader__.load({
                 rel && React.createElement(FigureThumb, { name: c.figure, url: figureFiles.has(rel.slice('figure/'.length)) ? assetUrl(s.preview, rel, s.assetMtimes?.[rel]) : null }));
             });
         const characterCard = React.createElement(Card, { title: `${t.characters} · ${characters.length}`, actions: React.createElement(IconButton, { label: t.addCharacter, onClick: () => switchTab('outline', { addCharacter: true }) }, ICONS.plus) }, characterRows);
-        const assetsCard = React.createElement(Card, { title: t.assets },
+        // 资源卡：有未使用素材时标题栏给「清理未用 (N)」；确认浮层挂在标题栏下方
+        const assetsCard = React.createElement(Card, { title: t.assets, actions:
+            unusedAssets.length > 0
+              ? React.createElement('span', { style: { position: 'relative', display: 'inline-flex' } },
+                  React.createElement(Button, { title: t.cleanupTitle, onClick: () => setCleanupOpen((v) => !v) }, ICONS.trash, ' ', t.cleanupUnused(unusedAssets.length)),
+                  cleanupOpen && React.createElement(CleanupPopover, { items: unusedAssets, t, busy, onConfirm: cleanupUnused, onClose: () => setCleanupOpen(false) }))
+              : null },
           React.createElement('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8 } },
-            ASSET_KINDS.map((kind) => React.createElement(AssetZone, { key: kind, kind, files: assetFiles(kind), sources: s.assetSources ?? {}, descriptions: assetDescriptions, refs: assetRefs, mtimes: s.assetMtimes ?? {}, accept: ACCEPT[kind], busy, t, baseUrl: s.preview, onImport: importAssets, onDelete: (rel) => deleteAsset(kind, rel), onEnlarge: setLightbox }))));
+            ASSET_KINDS.map((kind) => React.createElement(AssetZone, { key: kind, kind, files: assetFiles(kind), sources: s.assetSources ?? {}, descriptions: assetDescriptions, refs: assetRefs, mtimes: s.assetMtimes ?? {}, accept: ACCEPT[kind], busy, t, baseUrl: s.preview, onImport: importAssets, onDelete: (rel) => deleteAsset(kind, rel), onEnlarge: setLightbox, onJumpRef: jumpToRef }))));
 
         const body = view === 'script' && target
           ? React.createElement(ScriptEditor, { t, target, setTarget, diagnostics, scenes: s.scenes ?? [],

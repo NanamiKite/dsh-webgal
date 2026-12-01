@@ -92,7 +92,7 @@ test('the panel renders localized loading and no-project states through React', 
 const RUNNING = {
   title: '爱素糖', story: { title: '爱素糖', characters: [{ id: 'soyo', name: '祥子', figure: 'soyo.png' }, { id: 'anon', name: '爱音', figure: 'figure/anon.png' }, { id: 'ghost', name: '幻影', figure: 'missing.png' }], chapters: [{ id: 'ch1', title: '放学后', scene: 'chapter1.txt', branches: [{ label: '去天台', to: 'ch2' }] }, { id: 'ch2', title: '文化祭', scene: '' }] },
   scenes: ['chapter1.txt', 'start.txt'], sceneLines: { 'chapter1.txt': 24, 'start.txt': 0 }, assets: { background: ['sunset_sky.jpg'], figure: ['anon.png', 'soyo.png'], scene: ['chapter1.txt', 'start.txt'] }, assetSources: { 'background/sunset_sky.jpg': 'placeholder' },
-  assetDescriptions: { 'background/sunset_sky.jpg': 'OpenGameArt 的黄昏天空' }, assetRefs: { 'background/sunset_sky.jpg': 2 },
+  assetDescriptions: { 'background/sunset_sky.jpg': 'OpenGameArt 的黄昏天空' }, assetRefs: { 'background/sunset_sky.jpg': [{ scene: 'chapter1.txt', line: 4 }, { scene: 'start.txt', line: 2 }] },
   assetMtimes: { 'background/sunset_sky.jpg': 't1', 'figure/soyo.png': 't2', 'figure/anon.png': 't2' },
   diagnostics: [{ file: 'chapter1.txt', line: 3, severity: 'error', code: 'ASSET_NOT_FOUND', message: 'missing' }], diagnosticsTruncated: 0,
   summary: { files: 2, errors: 1, warnings: 0 }, preview: 'http://127.0.0.1:7904/', previewRuntime: '4.6.7', previewScene: null, previewSync: true, updatedAt: '2026-12-01T00:00:00.000Z',
@@ -149,8 +149,9 @@ test('the overview renders the game frame, diagnostics, chapter rows, orphan sce
   assert.match(html, />占位</, 'placeholder assets carry an amber badge');
   assert.match(html, /title="拖到这里替换: background\/sunset_sky\.jpg"/, 'existing assets are drop targets for same-name replacement');
   assert.match(html, /src="http:\/\/127\.0\.0\.1:7904\/game\/background\/sunset_sky\.jpg\?v=t1"/, 'image assets show a thumbnail served by the preview, versioned by mtime');
-  // 资源条目第二行：描述 · 引用次数；没有 meta 的资源在 refs 缺席时不显示任何东西
-  assert.match(html, /OpenGameArt 的黄昏天空 · 2 处引用/, 'description and reference count fill the second line');
+  // 资源条目第二行：描述 · n 处引用（n 是 Host 下发的引用位置数）；多处引用是可点按钮，浮层逐条列出 scene : L行
+  assert.match(html, /OpenGameArt 的黄昏天空/, 'description fills the second line');
+  assert.match(html, /<button type="button" title="2 处引用，点击跳转" aria-expanded="false"[^>]*>2 处引用<\/button>/, 'multi-site reference is a button that opens a popover');
   // 缩略图：背景 16:9 可点击放大（不与替换 / 删除冲突：各自 stopPropagation），立绘带棋盘格底纹
   assert.match(html, /<button type="button" title="放大预览 · sunset_sky\.jpg"[^>]*><img[^>]*src="http:\/\/127\.0\.0\.1:7904\/game\/background\/sunset_sky\.jpg\?v=t1"/, 'background thumbnails are enlarge buttons');
   assert.match(html, /width:64px;height:36px/, 'background thumbnails are 16:9');
@@ -172,7 +173,7 @@ test('the overview renders the game frame, diagnostics, chapter rows, orphan sce
 });
 
 test('without a running preview the top bar offers start, thumbnails and audio fall back to disabled placeholders', () => {
-  const status = { ...RUNNING, preview: null, previewRuntime: null, previewSync: false, sceneLines: undefined, summary: { files: 2, errors: 0, warnings: 1 }, assets: { ...RUNNING.assets, bgm: ['summer.mp3'] }, assetSources: { ...RUNNING.assetSources, 'bgm/summer.mp3': 'placeholder' }, assetRefs: { 'bgm/summer.mp3': 0 }, diagnostics: [], updatedAt: null };
+  const status = { ...RUNNING, preview: null, previewRuntime: null, previewSync: false, sceneLines: undefined, summary: { files: 2, errors: 0, warnings: 1 }, assets: { ...RUNNING.assets, bgm: ['summer.mp3'] }, assetSources: { ...RUNNING.assetSources, 'bgm/summer.mp3': 'placeholder' }, assetRefs: { 'bgm/summer.mp3': [] }, diagnostics: [], updatedAt: null };
   const html = renderLoaded(status, { 0: { status, path: 'examples/ansugar/.webgal-status.json' } });
   assert.match(html, /启动预览/);
   assert.match(html, /<svg[^>]*>.*?M3 8\.5l3 3 7-7.*?<\/svg>0<\/span>/, 'zero errors render as a green ✓ 0');
@@ -180,9 +181,67 @@ test('without a running preview the top bar offers start, thumbnails and audio f
   assert.match(html, /title="启动预览后可用"[^>]*disabled=""/, 'audio and thumbnails wait for the preview server');
   // 音频条目：占位标签与文件名同行（紧随其后），引用为 0 显示淡灰「未使用」
   assert.match(html, /<code[^>]*>summer\.mp3<\/code><span style="[^"]*state-warn-primary[^"]*">占位<\/span>/, 'the placeholder tag sits next to the file name on the same line');
-  assert.match(html, /未使用/, 'a zero-count reference shows 未使用');
+  assert.match(html, /未使用/, 'a zero-site reference shows 未使用');
+  assert.match(html, /<span style="color:var\(--dsw-alias-label-tertiary[^"]*\)">未使用<\/span>/, 'as a muted badge');
+  // 有未使用素材时资源卡标题栏出现「清理未用 (N)」：本例 sunset_sky / soyo / anon / summer 都没有引用位置 → 4
+  assert.match(html, /title="清理未使用的素材"[^>]*><svg.*?<\/svg> 清理未用 \(4\)<\/button>/, 'the clean-unused button counts unreferenced assets');
   assert.doesNotMatch(html, /诊断 · /, 'no diagnostics card when there is nothing to report');
   assert.doesNotMatch(html, /title="刷新 · /, 'refresh tooltip has no timestamp before the first snapshot');
+});
+
+test('asset reference sites jump to the scene line, unused assets get a cleanup popover, and the story graph renders as SVG', () => {
+  const status = {
+    title: 'T', story: { title: 'T', characters: [], chapters: [{ id: 'ch1', title: '放学后', scene: 'chapter1.txt' }, { id: 'ch2', title: '文化祭', scene: 'chapter2.txt', branches: [{ label: '去天台', to: 'ch1' }] }] },
+    scenes: ['chapter1.txt', 'chapter2.txt', 'start.txt'], assets: { background: ['night_sky.jpg'], figure: ['soyo.png', 'anon.png'], bgm: [], vocal: [] },
+    assetSources: { 'figure/anon.png': 'placeholder' }, assetMtimes: {},
+    assetRefs: { 'background/night_sky.jpg': [{ scene: 'chapter1.txt', line: 4 }], 'figure/soyo.png': [{ scene: 'chapter2.txt', line: 2 }, { scene: 'start.txt', line: 1 }] },
+    storyGraph: {
+      nodes: [
+        { id: 'chapter1.txt', file: 'chapter1.txt', title: '放学后', exists: true, isStart: false, isEnding: true, isOrphan: false, layer: 1, column: 0 },
+        { id: 'chapter2.txt', file: 'chapter2.txt', title: '文化祭', exists: true, isStart: false, isEnding: false, isOrphan: true, layer: 2, column: 0 },
+        { id: 'start.txt', file: 'start.txt', title: 'start', exists: true, isStart: true, isEnding: false, isOrphan: false, layer: 0, column: 0 },
+        { id: 'nowhere.txt', file: 'nowhere.txt', title: 'nowhere', exists: false, isStart: false, isEnding: false, isOrphan: true, layer: 2, column: 1 },
+      ],
+      edges: [{ from: 'start.txt', to: 'chapter1.txt', label: '→', source: 'script', broken: false }, { from: 'chapter2.txt', to: 'chapter1.txt', label: '去天台', source: 'story', broken: false }, { from: 'chapter1.txt', to: 'nowhere.txt', label: '走', source: 'script', broken: true }],
+      start: 'start.txt', layers: [['start.txt'], ['chapter1.txt'], ['chapter2.txt', 'nowhere.txt']], width: 324, height: 220, nodeWidth: 150, nodeHeight: 44, gapX: 24, gapY: 64,
+    },
+    diagnostics: [], summary: { errors: 0, warnings: 0 }, preview: null, updatedAt: null,
+  };
+  const html = renderLoaded(status, { 0: { status, path: '.webgal-status.json' } });
+  // 1 处引用：主色链接，title 指向 scene : L行；多处引用：按钮 + aria-expanded；0 处：淡灰 未使用
+  assert.match(html, /<button type="button" title="chapter1\.txt : L4"[^>]*>1 处引用<\/button>/, 'a single site is a direct link naming scene : line');
+  assert.match(html, /<button type="button" title="2 处引用，点击跳转" aria-expanded="false"[^>]*>2 处引用<\/button>/, 'multiple sites open a popover');
+  assert.equal((html.match(/>未使用</g) ?? []).length, 1, 'anon.png has no sites → 未使用');
+  // 清理未用 (1)：anon.png 没有引用；点击展开确认浮层
+  assert.match(html, /清理未用 \(1\)<\/button>/, 'the clean-unused button counts unreferenced assets');
+  const open = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 12: true });
+  assert.match(open, /role="dialog" aria-label="清理未使用的素材"/, 'the cleanup popover opens from the title bar');
+  assert.match(open, /<input type="checkbox" style="[^"]*" checked=""\/><span style="[^"]*">figure<\/span><span style="[^"]*">anon\.png<\/span><span style="[^"]*state-warn-primary[^"]*">占位<\/span>/, 'lists kind + file, checked by default, with the placeholder tag');
+  assert.match(open, /删除选中的 1 个文件/, 'confirm names the picked count');
+  // 分支图：默认展开（节点 ≥ 2），viewBox 自适应，节点 / 边 / 断链 / 孤立 / 终幕 / 入口标记齐全
+  assert.match(html, /<svg viewBox="0 0 340 236" width="100%"[^>]*role="img" aria-label="剧情分支图"/, 'the SVG scales to the grid (width + 2×8 padding)');
+  assert.match(html, /marker-end="url\(#webgal-arrow\)"/, 'normal edges carry an arrowhead');
+  assert.match(html, /stroke-dasharray="4 3" marker-end="url\(#webgal-arrow-broken\)"/, 'broken edges are red dashed');
+  assert.match(html, /<title>去天台  \(chapter2\.txt → chapter1\.txt\)<\/title>/, 'edge labels live in a hover <title>, never as permanent text');
+  const node = (file) => { const k = html.indexOf(`aria-label="打开脚本 ${file}"`); return html.slice(k, html.indexOf('</g>', k)); };
+  assert.match(node('start.txt'), /<rect x="8" y="8"[^>]*stroke="var\(--dsw-alias-brand-primary[^"]*\)" stroke-width="1\.5"><\/rect><rect x="9\.5" y="16" width="3" height="28" rx="1\.5"/, 'the entry node has an accent border and a left accent bar');
+  assert.match(node('chapter1.txt'), /终幕/, 'a reachable zero-out-degree node carries the 终幕 badge');
+  assert.match(node('chapter2.txt'), /stroke="var\(--dsw-alias-state-warn-primary[^"]*\)" stroke-width="1\.5" stroke-dasharray="4 3"/, 'an orphan node is amber dashed');
+  assert.match(node('nowhere.txt'), /stroke="var\(--dsw-alias-label-tertiary[^"]*\)" stroke-width="1\.5" stroke-dasharray="4 3"/, 'a missing node is grey dashed');
+  assert.match(html, /aria-label="打开脚本 chapter1\.txt"[^>]*style="cursor:pointer/, 'nodes are keyboard-focusable buttons that open the script');
+  // 折叠：记忆为关时只留展开按钮
+  const collapsed = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 13: false });
+  assert.doesNotMatch(collapsed, /<svg viewBox/, 'collapsed: no SVG');
+  assert.match(collapsed, /title="分支图"/, 'collapsed: a toggle brings it back');
+  // 没有大纲 / 没有图：不渲染 SVG 也不给折叠按钮
+  const emptyStatus = { ...status, storyGraph: { nodes: [], edges: [], layers: [], start: null, width: 0, height: 0, nodeWidth: 150, nodeHeight: 44, gapX: 24, gapY: 64 } };
+  const none = renderLoaded(status, { 0: { status: emptyStatus, path: '.webgal-status.json' } });
+  assert.doesNotMatch(none, /<svg viewBox|title="分支图"/);
+  // 跳转：引用链接 / 图节点都走 openScript(scene, { jumpLine })，编辑器把目标行滚到视口中央
+  const src = readFileSync(SOURCE, 'utf8');
+  assert.match(src, /const jumpToRef = \(\{ scene, line \}\) => \{ if \(scene\) openScript\(scene, \{ jumpLine: line \?\? null \}\); \};/, 'a reference site opens the scene at that line');
+  assert.match(src, /el\.scrollTop = Math\.max\(0, 10 \+ \(line - 1\) \* LINE_HEIGHT - \(el\.clientHeight - LINE_HEIGHT\) \/ 2\);/, 'jumpTo centres the target line in the viewport');
+  assert.match(src, /await bridge\.run\(\{ a: 'asset', dir, cleanup: rels \}\)/, 'cleanup goes through the command channel as one batch');
 });
 
 test('character rows open the outline at that entry and the + seeds a new character', () => {
@@ -332,8 +391,8 @@ test('the script editor shows a cursor-following stage beside the editor when th
     '',
   ].join('\n');
   // Panel 的 hook 顺序：0 state, 1 updating, 2 view, 3 target, 4 outlineKey, 5 notice, 6 busy, 7 frameKey, 8 width,
-  // 9 highlight, 10 outlineSeed, 11 lightbox；ScriptEditor 接着：12 showDiag, 13 helpOpen, 14 cursorLine, 15 trayTab, 16 figureSlot, 17 stageManual
-  const render = (content, line) => renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 1000, 12: true, 13: false, 14: line, 15: 'background', 16: 'left', 17: null });
+  // 9 highlight, 10 outlineSeed, 11 lightbox, 12 cleanupOpen, 13 graphOpen；ScriptEditor 接着：14 showDiag, 15 helpOpen, 16 cursorLine, 17 trayTab, 18 figureSlot, 19 stageManual, 20 previewH, 21 focused
+  const render = (content, line) => renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 1000, 14: true, 15: false, 16: line, 17: 'background', 18: 'left', 19: null });
   // 第 5 行：对话行。背景 + 左右立绘 + BGM + 对话框；img 以固定槽位 key（换图只换 src，不卸载重挂）
   const dialogue = render(content, 5);
   assert.match(dialogue, /aria-label="第 6 行的舞台"/, 'the stage names the line it renders');
@@ -405,7 +464,7 @@ test('the script editor shows a cursor-following stage beside the editor when th
   // 统一上下双卡片：上方预览卡（白底圆角 + 剧场衬底，高度由分隔条控制），舞台按高度反向定尺寸（height:100% + 16:9 + max-width:100%，居中），
   // 控件与资源胶囊在舞台正下方居中；下方编辑器卡 flex:1、min-height 220，保留自己的滚动
   const CARD = '<div style="[^"]*flex:none;[^"]*border-radius:12px;[^"]*background:var\\(--dsw-alias-bg-layer-1[^"]*\\)[^"]*"><div style="[^"]*border-radius:8px;[^"]*background:#F1F5F9[^"]*"><div role="img" aria-label="第 6 行的舞台" style="position:relative;height:100%;aspect-ratio:16 ?\\/ ?9;max-width:100%;margin:0 auto';
-  const stacked = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 500, 12: true, 13: false, 14: 5, 15: 'background', 16: 'left', 17: true, 18: null, 19: false });
+  const stacked = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 500, 14: true, 15: false, 16: 5, 17: 'background', 18: 'left', 19: true, 20: null, 21: false });
   assert.match(stacked, new RegExp(CARD), 'narrow: white preview card + theatre backdrop; the stage is sized from the available height (no fixed 220px, no min(100%,720px) cap)');
   assert.match(stacked, /flex:none;height:220px;display:flex;flex-direction:column/, 'narrow default preview height is 220px');
   assert.match(stacked, /justify-content:center;gap:4px;font-size:11px;flex:none"><span style="[^"]*">BG night_sky\.jpg<\/span>/, 'effective-asset pills are centred under the stage');
@@ -416,18 +475,18 @@ test('the script editor shows a cursor-following stage beside the editor when th
   for (const label of ['背景', '立绘', 'BGM', '语音', '分支']) assert.match(stacked, new RegExp(`title="插入 · ${label}"`), `narrow: top strip + ${label} is present`);
   assert.match(stacked, /title="收起舞台"/, 'manual toggle wins over the width default');
   // 宽容器（1000 / 1400）也是同一套上下卡片：不再切左右分栏；默认高度 300；顶部 5 个按钮在
-  const wideStacked = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 1400, 12: true, 13: false, 14: 5, 15: 'background', 16: 'left', 17: null, 18: null, 19: false });
+  const wideStacked = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 1400, 14: true, 15: false, 16: 5, 17: 'background', 18: 'left', 19: null, 20: null, 21: false });
   assert.match(wideStacked, new RegExp(CARD), '1400px: same stacked cards');
   assert.match(wideStacked, /flex:none;height:300px;display:flex;flex-direction:column/, 'wide default preview height is 300px');
   assert.doesNotMatch(wideStacked, /flex: '1 1 55%'|maxWidth: 'min\(420px/, 'no side-by-side column any more');
   for (const label of ['背景', '立绘', 'BGM', '语音', '分支']) assert.match(wideStacked, new RegExp(`title="插入 · ${label}"`), `wide: top strip keeps + ${label}`);
   // 拖出的高度直接成为卡片高度；超出范围被钳制到 160~560；双击恢复默认
-  const dragged = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 500, 12: true, 13: false, 14: 5, 15: 'background', 16: 'left', 17: true, 18: 333, 19: false });
+  const dragged = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 500, 14: true, 15: false, 16: 5, 17: 'background', 18: 'left', 19: true, 20: 333, 21: false });
   assert.match(dragged, /flex:none;height:333px;display:flex;flex-direction:column/, 'a dragged height becomes the card height');
-  const clamped = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 500, 12: true, 13: false, 14: 5, 15: 'background', 16: 'left', 17: true, 18: 9999, 19: false });
+  const clamped = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 500, 14: true, 15: false, 16: 5, 17: 'background', 18: 'left', 19: true, 20: 9999, 21: false });
   assert.match(clamped, /flex:none;height:560px;display:flex;flex-direction:column/, 'the height is clamped to 560');
   // 收起舞台：预览卡与分隔条一起消失，编辑器占满
-  const collapsed = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 1400, 12: true, 13: false, 14: 5, 15: 'background', 16: 'left', 17: false, 18: null, 19: false });
+  const collapsed = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 1400, 14: true, 15: false, 16: 5, 17: 'background', 18: 'left', 19: false, 20: null, 21: false });
   assert.doesNotMatch(collapsed, /role="img" aria-label="第 6 行的舞台"|role="separator"/, 'collapsed: no preview card, no splitter');
   assert.match(collapsed, /title="显示舞台"/);
   // 聚焦：textarea 关 outline，编辑面用 1px 细边框高亮（这里是未聚焦态：没有 inset box-shadow）
