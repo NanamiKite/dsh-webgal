@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseScene } from '../src/parser.js';
-import { checkAssets, normalizeRef } from '../src/linter-assets.js';
+import { checkAssets, countAssetRefs, normalizeRef } from '../src/linter-assets.js';
 
 const ASSETS = {
   background: ['bg/room.jpg', 'Title.png'],
@@ -67,4 +67,24 @@ test('the suggestion list is bounded', () => {
 test('normalizeRef strips query strings, leading ./ and backslashes', () => {
   assert.equal(normalizeRef('./a/b.png?x=1'), 'a/b.png');
   assert.equal(normalizeRef('a\\b.png'), 'a/b.png');
+});
+
+test('countAssetRefs counts statements per "<dir>/<file>" with the same rules as checkAssets', () => {
+  const refs = countAssetRefs(parseScene([
+    'changeBg:bg/room.jpg -next;',
+    'changeBg:bg/room.jpg -next;',
+    'changeFigure:hero/smile.png -left;',
+    'bgm:summer.mp3;',
+    'bgm:none;',
+    'Hachiman:Hi -V3.ogg;',
+    'character:hero;',
+    'changeFigure:nope.png;',
+    'WebGAL:plain dialogue;',
+    '',
+  ].join('\n')));
+  assert.deepEqual(refs, {
+    'background/bg/room.jpg': 2, 'figure/hero/smile.png': 1, 'bgm/summer.mp3': 1, 'vocal/V3.ogg': 1, 'figure/hero/figure.json': 1,
+    'figure/nope.png': 1, // 引用了不存在的文件也计数：面板只按现有资源列表显示，不会画出来
+  });
+  assert.deepEqual(countAssetRefs([]), {});
 });

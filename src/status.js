@@ -48,6 +48,10 @@ export function refreshStatus(projectDir, { preview } = {}) {
     assets: Object.fromEntries(Object.entries(assets).filter(([, files]) => files.length > 0)),
     // 资源来源（assets_meta.json 的 source）：占位素材卡片可被拖放替换
     assetSources: Object.fromEntries(listAssets(projectDir).assets.flatMap((a) => (a.meta?.source ? [[`${a.dir}/${a.path}`, a.meta.source]] : []))),
+    // assets_meta.json 的描述，面板在条目第二行显示
+    assetDescriptions: Object.fromEntries(listAssets(projectDir).assets.flatMap((a) => (a.meta?.description ? [[`${a.dir}/${a.path}`, a.meta.description]] : []))),
+    // 每个资源被多少条剧本语句引用（与 linter 同一套 ASSET_COMMANDS 规则）：面板显示「n 处引用 / 未使用」，删除时提示
+    assetRefs: lint.assetRefs,
     diagnostics: lint.diagnostics.slice(0, MAX_DIAGNOSTICS),
     diagnosticsTruncated: Math.max(0, lint.diagnostics.length - MAX_DIAGNOSTICS),
     summary: lint.summary,

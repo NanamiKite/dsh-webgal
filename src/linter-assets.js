@@ -63,3 +63,24 @@ export function checkAssets(file, statements, assets) {
   }
   return diagnostics;
 }
+
+/**
+ * 统计每个资源文件被多少条剧本语句引用，键为 "<dir>/<file>"（与 assets_meta.json 同形）。
+ * 只数解析成功的指令（changeBg / changeFigure / bgm / playEffect / 对白 -配音 等，与 checkAssets 同一套 ASSET_COMMANDS 规则）；
+ * 引用了不存在文件的语句照常计数——面板按现有资源列表显示，不存在的不会被画出来。
+ */
+export function countAssetRefs(statements) {
+  const refs = {};
+  const add = (dir, ref) => { if (ref && ref !== 'none') refs[`${dir}/${ref}`] = (refs[`${dir}/${ref}`] ?? 0) + 1; };
+  for (const s of statements) {
+    if (s.kind === 'dialogue') {
+      for (const arg of s.args) if (AUDIO_EXT.test(arg)) add('vocal', arg.slice(1));
+      continue;
+    }
+    if (s.kind !== 'command') continue;
+    if (s.command === 'character') { add('figure', `${s.content.split('.')[0]}/figure.json`); continue; }
+    const dir = ASSET_COMMANDS[s.command];
+    if (dir) add(dir, normalizeRef(s.content));
+  }
+  return refs;
+}

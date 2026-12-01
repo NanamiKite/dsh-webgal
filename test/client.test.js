@@ -92,6 +92,7 @@ test('the panel renders localized loading and no-project states through React', 
 const RUNNING = {
   title: '爱素糖', story: { title: '爱素糖', characters: [{ id: 'soyo', name: '祥子', figure: 'soyo.png' }, { id: 'anon', name: '爱音', figure: 'figure/anon.png' }, { id: 'ghost', name: '幻影', figure: 'missing.png' }], chapters: [{ id: 'ch1', title: '放学后', scene: 'chapter1.txt', branches: [{ label: '去天台', to: 'ch2' }] }, { id: 'ch2', title: '文化祭', scene: '' }] },
   scenes: ['chapter1.txt', 'start.txt'], sceneLines: { 'chapter1.txt': 24, 'start.txt': 0 }, assets: { background: ['sunset_sky.jpg'], figure: ['anon.png', 'soyo.png'], scene: ['chapter1.txt', 'start.txt'] }, assetSources: { 'background/sunset_sky.jpg': 'placeholder' },
+  assetDescriptions: { 'background/sunset_sky.jpg': 'OpenGameArt 的黄昏天空' }, assetRefs: { 'background/sunset_sky.jpg': 2 },
   diagnostics: [{ file: 'chapter1.txt', line: 3, severity: 'error', code: 'ASSET_NOT_FOUND', message: 'missing' }], diagnosticsTruncated: 0,
   summary: { files: 2, errors: 1, warnings: 0 }, preview: 'http://127.0.0.1:7904/', previewRuntime: '4.6.7', previewScene: 'chapter2.txt', updatedAt: '2026-12-01T00:00:00.000Z',
 };
@@ -146,6 +147,13 @@ test('the overview renders the game frame, diagnostics, chapter rows, orphan sce
   assert.match(html, />占位</, 'placeholder assets carry an amber badge');
   assert.match(html, /title="拖到这里替换: background\/sunset_sky\.jpg"/, 'existing assets are drop targets for same-name replacement');
   assert.match(html, /src="http:\/\/127\.0\.0\.1:7904\/game\/background\/sunset_sky\.jpg"/, 'image assets show a thumbnail served by the preview');
+  // 资源条目第二行：描述 · 引用次数；没有 meta 的资源在 refs 缺席时不显示任何东西
+  assert.match(html, /OpenGameArt 的黄昏天空 · 2 处引用/, 'description and reference count fill the second line');
+  // 缩略图：背景 16:9 可点击放大（不与替换 / 删除冲突：各自 stopPropagation），立绘带棋盘格底纹
+  assert.match(html, /<button type="button" title="放大预览 · sunset_sky\.jpg"[^>]*><img[^>]*src="http:\/\/127\.0\.0\.1:7904\/game\/background\/sunset_sky\.jpg"/, 'background thumbnails are enlarge buttons');
+  assert.match(html, /width:64px;height:36px/, 'background thumbnails are 16:9');
+  assert.match(html, /<img src="http:\/\/127\.0\.0\.1:7904\/game\/figure\/soyo\.png" alt="" title="soyo\.png" loading="lazy" style="[^"]*conic-gradient/, 'figure thumbnails sit on a checkerboard');
+  assert.match(html, /title="放大预览 · soyo\.png"/);
   // 人物行立绘：无论大纲写的是 "soyo.png" 还是 "figure/anon.png"，都走与 figure 资源区相同的 game/figure/<file> 路径；文件不在 figure/ 下就显示路径文本而不是裂图
   assert.equal((html.match(/src="http:\/\/127\.0\.0\.1:7904\/game\/figure\/soyo\.png"/g) ?? []).length, 2, 'figure zone and character row share one URL');
   assert.match(html, /src="http:\/\/127\.0\.0\.1:7904\/game\/figure\/anon\.png"/);
@@ -159,14 +167,30 @@ test('the overview renders the game frame, diagnostics, chapter rows, orphan sce
 });
 
 test('without a running preview the top bar offers start, thumbnails and audio fall back to disabled placeholders', () => {
-  const status = { ...RUNNING, preview: null, previewRuntime: null, summary: { files: 2, errors: 0, warnings: 1 }, assets: { ...RUNNING.assets, bgm: ['summer.mp3'] }, diagnostics: [], updatedAt: null };
+  const status = { ...RUNNING, preview: null, previewRuntime: null, sceneLines: undefined, summary: { files: 2, errors: 0, warnings: 1 }, assets: { ...RUNNING.assets, bgm: ['summer.mp3'] }, assetSources: { ...RUNNING.assetSources, 'bgm/summer.mp3': 'placeholder' }, assetRefs: { 'bgm/summer.mp3': 0 }, diagnostics: [], updatedAt: null };
   const html = renderLoaded(status, { 0: { status, path: 'examples/ansugar/.webgal-status.json' } });
   assert.match(html, /启动预览/);
   assert.match(html, /<svg[^>]*>.*?M3 8\.5l3 3 7-7.*?<\/svg>0<\/span>/, 'zero errors render as a green ✓ 0');
   assert.match(html, /title="0 个错误, 1 个警告"[^>]*><span[^>]*><svg.*?<\/svg>0<\/span><span[^>]*><svg.*?<\/svg>1<\/span>/, 'warnings ride along in amber');
   assert.match(html, /title="启动预览后可用"[^>]*disabled=""/, 'audio and thumbnails wait for the preview server');
+  // 音频条目：占位标签与文件名同行（紧随其后），引用为 0 显示淡灰「未使用」
+  assert.match(html, /<code[^>]*>summer\.mp3<\/code><span style="[^"]*state-warn-primary[^"]*">占位<\/span>/, 'the placeholder tag sits next to the file name on the same line');
+  assert.match(html, /未使用/, 'a zero-count reference shows 未使用');
   assert.doesNotMatch(html, /诊断 · /, 'no diagnostics card when there is nothing to report');
   assert.doesNotMatch(html, /title="刷新 · /, 'refresh tooltip has no timestamp before the first snapshot');
+});
+
+test('character rows open the outline at that entry and the + seeds a new character', () => {
+  const html = renderLoaded(RUNNING, { 0: { status: RUNNING, path: 'examples/ansugar/.webgal-status.json' } });
+  assert.match(html, /title="编辑人物 祥子"[\s\S]*?<code[^>]*>soyo<\/code>/, 'a character row is clickable and names the entry');
+  assert.match(html, /title="添加人物"/, 'the characters card has a + that seeds the outline');
+  // 大纲：点人物行 → seed.characterId 定位到已有条目（不抢焦点）；+ → 追加一条空人物并聚焦 id 框
+  const located = renderLoaded(RUNNING, { 0: { status: RUNNING, path: '.webgal-status.json' }, 2: 'outline', 10: { characterId: 'anon' } });
+  assert.match(located, /人物 · 3/, 'no character is appended when locating an existing one');
+  assert.doesNotMatch(located, /autofocus/, 'locating does not steal focus');
+  const seeded = renderLoaded(RUNNING, { 0: { status: RUNNING, path: '.webgal-status.json' }, 2: 'outline', 10: { addCharacter: true } });
+  assert.match(seeded, /人物 · 4/, 'a fourth character is appended to the draft');
+  assert.equal((seeded.match(/autofocus=""/g) ?? []).length, 1, 'its id input is focused');
 });
 
 test('the outline editor renders every story field on two-row character cards and the script editor shows the dirty state and per-file diagnostics', () => {
@@ -342,4 +366,11 @@ test('static review guards: theme tokens exist, one grid only in the wide branch
   assert.match(src, /\{ a: 'asset', dir, kind, delete: rel \}/, 'asset deletion goes through the same command channel');
   assert.match(src, /\{ a: 'preview', dir, action, \.\.\.\(scene \? \{ scene \} : \{\}\) \}/, 'play-from-here pins the start scene through the preview command; disk is never edited');
   assert.match(src, /\{ a: 'write', dir, scene, content: '' \}/, 'new scenes are created empty through the write channel');
+  // 音频：同一时间只放一条（模块级 currentAudio），播放中是 ■ 停止态 + 进度条
+  assert.match(src, /if \(currentAudio\.el && currentAudio\.el !== el\) currentAudio\.el\.pause\(\);/, 'starting a clip stops the previous one');
+  assert.match(src, /playing \? ICONS\.stop : ICONS\.play/, 'the button shows ■ while playing');
+  assert.match(src, /el\.addEventListener\('timeupdate', tick\)/, 'progress follows timeupdate');
+  // 大图预览：Esc 与点空白关闭
+  assert.match(src, /if \(e\.key === 'Escape'\) onClose\(\);/);
+  assert.match(src, /onClick: onClose, tabIndex: -1/);
 });

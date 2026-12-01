@@ -3,7 +3,7 @@ import path from 'node:path';
 import { listFilesRecursive, scanAssetDirs } from './asset-scanner.js';
 import { parseScene } from './parser.js';
 import { checkSyntax } from './linter-syntax.js';
-import { checkAssets } from './linter-assets.js';
+import { checkAssets, countAssetRefs } from './linter-assets.js';
 import { checkControlFlow } from './linter-control-flow.js';
 
 const sceneDirOf = projectDir => path.join(projectDir, 'game', 'scene');
@@ -33,11 +33,13 @@ export function lintScene(projectDir, sceneFile) {
   const assets = scanAssetDirs(projectDir);
   const parsed = new Map();
   let diagnostics = [];
+  let statements = [];
   for (const file of sceneFiles) {
     const text = readFileSync(path.join(sceneDir, file), 'utf8');
-    const statements = parseScene(text);
-    parsed.set(file, statements);
-    diagnostics.push(...checkSyntax(file, text, statements), ...checkAssets(file, statements, assets));
+    const parsedScene = parseScene(text);
+    parsed.set(file, parsedScene);
+    statements.push(...parsedScene);
+    diagnostics.push(...checkSyntax(file, text, parsedScene), ...checkAssets(file, parsedScene, assets));
   }
   diagnostics.push(...checkControlFlow(parsed, sceneFiles));
   diagnostics.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line));
@@ -48,6 +50,9 @@ export function lintScene(projectDir, sceneFile) {
     sceneFile: target,
     files: target === null ? sceneFiles : [target],
     diagnostics,
+    // 全工程的语句（不受单文件过滤影响）和资源引用计数：面板显示「n 处引用」
+    statements,
+    assetRefs: countAssetRefs(statements),
     summary: { files: target === null ? sceneFiles.length : 1, errors: count('error'), warnings: count('warning') },
   };
 }
