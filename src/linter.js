@@ -5,7 +5,6 @@ import { parseScene } from './parser.js';
 import { checkSyntax } from './linter-syntax.js';
 import { checkAssets, assetRefSites } from './linter-assets.js';
 import { checkControlFlow } from './linter-control-flow.js';
-import { buildStoryGraph } from './story_graph.js';
 
 const sceneDirOf = projectDir => path.join(projectDir, 'game', 'scene');
 
@@ -51,10 +50,11 @@ export function lintScene(projectDir, sceneFile) {
     sceneFile: target,
     files: target === null ? sceneFiles : [target],
     diagnostics,
-    // 全工程的语句（不受单文件过滤影响，每条带 scene 字段）和资源引用位置：面板显示「n 处引用」并可点开跳行
+    // 全工程的语句（不受单文件过滤影响，每条带 scene 字段）和资源引用位置：面板显示「n 处引用」并可点开跳行；
+    // sceneFiles 是磁盘上的全部场景（files 可能被单文件过滤），status.js 用它和 story.json 一起推导分支图
     statements,
     assetRefs: assetRefSites(statements),
-    storyGraph: buildStoryGraph(statements, sceneFiles),
+    sceneFiles,
     summary: { files: target === null ? sceneFiles.length : 1, errors: count('error'), warnings: count('warning') },
   };
 }
