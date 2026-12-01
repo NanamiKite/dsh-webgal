@@ -71,6 +71,7 @@ window.__ModuleLoader__.load({
         showStage: '显示舞台', hideStage: '收起舞台', stageLabel: (line) => `第 ${line} 行的舞台`, noBackground: '无背景',
         missingAsset: (file) => `缺图 ${file}`, jumpTo: (target) => `跳到 ${target}`, noTarget: '未指定去向',
         prevLine: '上一行', nextLine: '下一行', playFrom: '从此幕试玩', playFromLineLabel: '从此行试玩', playFromLine: (line) => `从第 ${line} 行开始试玩`, audioTab: '音频', slot: '槽位',
+        dragPreview: '拖动调整预览高度 · 双击恢复默认',
         branchLabels: '本文件的 label', branchScenes: '其他场景', noLabels: '还没有 label: 行',
         // 语法速查浮层：[语句, 说明]。全部是 docs.openwebgal.com 与 linter 都认的写法
         helpLines: () => [
@@ -127,6 +128,7 @@ window.__ModuleLoader__.load({
         showStage: 'Show stage', hideStage: 'Hide stage', stageLabel: (line) => `Stage at line ${line}`, noBackground: 'No background',
         missingAsset: (file) => `Missing ${file}`, jumpTo: (target) => `Go to ${target}`, noTarget: 'No target',
         prevLine: 'Previous line', nextLine: 'Next line', playFrom: 'Play from this scene', playFromLineLabel: 'Play from this line', playFromLine: (line) => `Play from line ${line}`, audioTab: 'Audio', slot: 'Slot',
+        dragPreview: 'Drag to resize the preview · double-click to reset',
         branchLabels: 'Labels in this file', branchScenes: 'Other scenes', noLabels: 'No label: lines yet',
         helpLines: () => [
           ['Speaker:Text;', 'dialogue; every statement ends with a semicolon, assets are paths under game/'],
@@ -172,11 +174,16 @@ window.__ModuleLoader__.load({
       accentHover: 'var(--dsw-alias-button-primary-hover, #4338CA)',
       speaker: 'var(--dsw-alias-state-warn-primary, #B45309)',
       flag: 'var(--dsw-alias-label-secondary, #64748B)',
-      // 语法着色六色：白底上对比度都够（指令深蓝加粗、目标紫罗兰、flag 青蓝、说话人深青绿加粗、结构符 / 注释浅灰）
+      // 语法着色：指令深蓝加粗、目标紫罗兰、flag 青蓝、结构符 / 注释浅灰；台词正文纯黑是焦点，旁白 / intro 正文板岩灰拉开层次；
+      // 说话人按名字哈希在三种沉稳色相里取一（深青绿 / 深靛蓝 / 深梅红），白底对比度都够
       tokCommand: '#2563EB',
       tokTarget: '#7C3AED',
       tokFlag: '#0284C7',
-      tokSpeaker: '#0F766E',
+      tokSpeakerA: '#0F766E',
+      tokSpeakerB: '#1D4ED8',
+      tokSpeakerC: '#9D174D',
+      tokText: '#0F172A',
+      tokNarration: '#475569',
       tokStruct: '#94A3B8',
       onColor: 'var(--dsw-alias-label-on-color, #FFFFFF)',
       ok: 'var(--dsw-alias-state-success-primary, #059669)',
@@ -390,7 +397,8 @@ window.__ModuleLoader__.load({
     const BAR = { position: 'sticky', top: 0, zIndex: 2, display: 'flex', alignItems: 'center', gap: 6, margin: '0 -12px 10px', padding: '8px 12px', minWidth: 0, background: T.card, borderBottom: `1px solid ${T.border}`, borderRadius: '12px 12px 0 0' };
     const MAIN = { flex: '1 1 auto', minWidth: 0, minHeight: 0, overflowY: 'auto', padding: '0 12px 12px' };
     /** 脚本编辑页的主区：不滚，当 flex 列让编辑器吃掉除顶栏外的全部高度，textarea 自己滚。 */
-    const SCRIPT_MAIN = { display: 'flex', flexDirection: 'column', flex: '1 1 auto', minWidth: 0, minHeight: 0, overflow: 'hidden', padding: '0 12px 12px', width: '100%', maxWidth: '100%', boxSizing: 'border-box' };
+    /** 脚本页主区：自己滚（窗口较矮时整页上下滚，上方预览卡随之滚走），编辑器卡内部另有独立的双向滚动。 */
+    const SCRIPT_MAIN = { display: 'flex', flexDirection: 'column', flex: '1 1 auto', minWidth: 0, minHeight: 0, overflowX: 'hidden', overflowY: 'auto', padding: '0 12px 12px', width: '100%', maxWidth: '100%', boxSizing: 'border-box' };
 
     function Button({ primary, onClick, disabled, title, children }) {
       const [hover, setHover] = useState(false);
@@ -941,17 +949,40 @@ window.__ModuleLoader__.load({
      * Token 级语法着色：把一行按语义切成互不重叠的片段，**所有片段拼回去必须逐字等于原行**（等宽字体下每个字符宽度不变，
      * 着色层才能和透明 textarea 的光标严格重合）。返回 { kind, text } 列表，由 highlightLine 映射成 span。
      *  - comment：`;` / `//` 开头的整行
-     *  - command：冒号前的已知指令名 · target：指令内容里的文件名 / label 名 / choose 的每个 :target（裸写或带目录都算）
-     *  - flag：第一个 `-xxx` 起的参数（到分号或行尾） · speaker：对话行冒号前有名字的说话人 · structure：旁白的 `:`、分隔符 `:` `|`、行尾 `;`
-     *  - text：其余（台词正文、注释外的普通字）
+     *  - command：冒号前的已知指令名 · target：**仅**资源文件名 / 场景跳转文件 / label 名 / choose 的每个 :target（紫罗兰只给这些）
+     *  - flag：第一个 `-xxx` 起的参数（到分号或行尾） · structure：旁白的 `:`、分隔符 `:` `|`、行尾 `;`
+     *  - speaker：对话行冒号前有名字的说话人 · text：台词正文（纯黑）/ 旁白与 intro 正文（板岩灰）/ choose 选项文案
+     * 行级分类 lineKind：media（changeBg / changeFigure / bgm / vocal…）→ 极淡冷蓝底；flow（choose / label / changeScene / jumpLabel…）→ 极淡暖紫底。
      */
-    const TOKEN_KINDS = ['comment', 'command', 'target', 'flag', 'speaker', 'structure', 'text'];
+    const TOKEN_KINDS = ['comment', 'command', 'target', 'flag', 'speaker', 'structure', 'text', 'narration'];
+    const MEDIA_COMMANDS = new Set(['changeBg', 'changeFigure', 'changeFigureDiff', 'bgm', 'playEffect', 'setAnimation', 'setTempAnimation', 'miniAvatar', 'unlockBgm', 'unlockCg', 'playVideo', 'setTransition', 'setTextbox', 'setTransform', 'applyStyle', 'filmMode', 'pixiInit', 'pixiPerform']);
+    const FLOW_COMMANDS = new Set(['choose', 'label', 'changeScene', 'jumpLabel', 'callScene', 'getUserInput', 'setVar', 'wait', 'intro']);
+    /** 资源 / 去向类指令：内容整段是 target（文件名 / label 名）。choose 单独处理（文案:target）。 */
+    const TARGET_COMMANDS = new Set(['changeBg', 'changeFigure', 'changeFigureDiff', 'bgm', 'playEffect', 'miniAvatar', 'unlockBgm', 'unlockCg', 'label', 'changeScene', 'jumpLabel', 'callScene', 'playVideo', 'setAnimation', 'setTempAnimation']);
+    /** 行级分类（给着色层铺底色用）。 */
+    function lineKind(line) {
+      if (/^\s*[;]/.test(line) || /^\s*\/\//.test(line)) return 'comment';
+      const colon = stageIndexOf(line, [':']);
+      if (colon < 0) return 'text';
+      const head = line.slice(0, colon).trim();
+      if (!STAGE_COMMANDS.has(head)) return head === '' ? 'narration' : 'dialogue';
+      if (MEDIA_COMMANDS.has(head)) return 'media';
+      if (FLOW_COMMANDS.has(head)) return 'flow';
+      return 'command';
+    }
+    /** 说话人 → 2~3 种沉稳色相之一（按名字哈希，确定性）。 */
+    function speakerColor(name) {
+      let hash = 0;
+      for (const ch of name) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
+      return [T.tokSpeakerA, T.tokSpeakerB, T.tokSpeakerC][hash % 3];
+    }
     function tokenizeLine(line) {
       if (/^\s*[;]/.test(line) || /^\s*\/\//.test(line)) return [{ kind: 'comment', text: line }];
       const colon = stageIndexOf(line, [':']);
       if (colon < 0) return [{ kind: 'text', text: line }];
       const head = line.slice(0, colon);
-      const isCommand = STAGE_COMMANDS.has(head.trim());
+      const headName = head.trim();
+      const isCommand = STAGE_COMMANDS.has(headName);
       const rest = line.slice(colon + 1);
       const semi = stageIndexOf(rest, [';']);
       const body = semi < 0 ? rest : rest.slice(0, semi);
@@ -967,60 +998,81 @@ window.__ModuleLoader__.load({
       const flagAt = body.search(/\s-\S/);
       const content = flagAt < 0 ? body : body.slice(0, flagAt);
       const flags = flagAt < 0 ? '' : body.slice(flagAt);
-      if (isCommand) {
+      const isChoose = headName === 'choose';
+      const isIntro = headName === 'intro';
+      // intro 的正文是独白（板岩灰），`|` 是分隔符；旁白（无说话人）正文也用板岩灰
+      const bodyKind = !isCommand && headName === '' ? 'narration' : isIntro ? 'narration' : 'text';
+      if (isCommand && (TARGET_COMMANDS.has(headName) || isChoose)) {
         // choose 的「文案:target」：只有 content 内部的 `:` 才切换到 target；命令名后那个 `:` 不算
         let inOptionTarget = false;
         let i = 0;
         while (i < content.length) {
           const ch = content[i];
-          if (ch === '|' || (ch === ':' && head.trim() === 'choose')) {
+          if (ch === '|' || (ch === ':' && isChoose)) {
             tokens.push({ kind: 'structure', text: ch });
             if (ch === ':') inOptionTarget = true; else inOptionTarget = false;
             i += 1; continue;
           }
           let j = i;
-          while (j < content.length && content[j] !== '|' && !(content[j] === ':' && head.trim() === 'choose')) j += 1;
+          while (j < content.length && content[j] !== '|' && !(content[j] === ':' && isChoose)) j += 1;
           const piece = content.slice(i, j);
           // 非.choose 指令：整段是目标（文件名 / label）；choose：`文案:target` 里的文案归 text，:target 归 target
-          tokens.push({ kind: head.trim() === 'choose' && !inOptionTarget ? 'text' : 'target', text: piece });
+          tokens.push({ kind: isChoose && !inOptionTarget ? 'text' : 'target', text: piece });
           i = j;
         }
       } else if (content) {
-        tokens.push({ kind: 'text', text: content });
+        // intro：正文按 `|` 切段，分隔符弱化、正文板岩灰；其他（对话 / 旁白 / setVar 等）正文整段
+        if (isIntro) {
+          let i = 0;
+          while (i < content.length) {
+            const bar = content.indexOf('|', i);
+            if (bar < 0) { tokens.push({ kind: 'narration', text: content.slice(i) }); break; }
+            if (bar > i) tokens.push({ kind: 'narration', text: content.slice(i, bar) });
+            tokens.push({ kind: 'structure', text: '|' });
+            i = bar + 1;
+          }
+        } else {
+          tokens.push({ kind: bodyKind, text: content });
+        }
       }
       if (flags) tokens.push({ kind: 'flag', text: flags });
       if (tail) tokens.push({ kind: 'structure', text: tail });
       return tokens;
     }
 
-    /** Token → span；颜色见 T.tok*（指令深蓝加粗、目标紫罗兰、flag 青蓝、说话人深青绿加粗、结构符与注释浅灰）。 */
-    const TOKEN_STYLE = {
-      comment: () => ({ color: T.tokStruct, fontStyle: 'italic' }),
-      command: () => ({ color: T.tokCommand, fontWeight: 700 }),
-      target: () => ({ color: T.tokTarget }),
-      flag: () => ({ color: T.tokFlag }),
-      speaker: () => ({ color: T.tokSpeaker, fontWeight: 700 }),
-      structure: () => ({ color: T.tokStruct }),
-      text: () => null,
-    };
+    /** Token → span；颜色见 T.tok*。台词正文纯黑是视觉焦点，旁白 / intro 正文板岩灰拉开明暗，紫罗兰只给 target。 */
     function highlightLine(line) {
       return tokenizeLine(line).map(({ kind, text }, i) => {
-        const style = TOKEN_STYLE[kind]();
+        let style = null;
+        if (kind === 'comment') style = { color: T.tokStruct, fontStyle: 'italic' };
+        else if (kind === 'command') style = { color: T.tokCommand, fontWeight: 700 };
+        else if (kind === 'target') style = { color: T.tokTarget };
+        else if (kind === 'flag') style = { color: T.tokFlag };
+        else if (kind === 'speaker') style = { color: speakerColor(text), fontWeight: 700 };
+        else if (kind === 'structure') style = { color: T.tokStruct };
+        else if (kind === 'narration') style = { color: T.tokNarration };
+        else if (kind === 'text') style = { color: T.tokText };
         return style ? React.createElement('span', { key: i, 'data-tok': kind, style }, text) : text;
       });
     }
 
     /** 编辑面的内边距：textarea 与着色层共用。右内边距 16px：长行横向滚到底时不贴右边框。 */
     const EDITOR_PAD = '10px 16px 10px 8px';
+    /** 行级底色：演出 / 媒体指令极淡冷蓝，流程 / 分支控制极淡暖紫；当前行再叠一层极淡主色。 */
+    const LINE_TINT = { media: 'rgba(37, 99, 235, 0.045)', flow: 'rgba(124, 58, 237, 0.05)' };
 
-    /** 着色层：与 textarea 完全相同的字体 / 字号 / 行高 / 内边距 / white-space: pre，放在它下面同步滚动。 */
+    /** 着色层：与 textarea 完全相同的字体 / 字号 / 行高 / 内边距 / white-space: pre，放在它下面同步滚动。每行先铺行级底色，再做词法着色。 */
     function HighlightLayer({ text, current, currentColor, layerRef }) {
       const lines = text.split('\n');
       return React.createElement('pre', { ref: layerRef, 'aria-hidden': true,
         style: { position: 'absolute', inset: 0, margin: 0, padding: EDITOR_PAD, fontFamily: MONO, fontSize: 12, lineHeight: `${LINE_HEIGHT}px`, whiteSpace: 'pre', overflow: 'hidden', color: T.label1, pointerEvents: 'none' } },
-        lines.map((line, i) => React.createElement('div', { key: i, 'data-line': i + 1,
-          style: { height: LINE_HEIGHT, background: i === current ? currentColor : undefined, borderRadius: 4 } },
-          line === '' ? '\u00a0' : highlightLine(line))));
+        lines.map((line, i) => {
+          const kind = lineKind(line);
+          const tint = LINE_TINT[kind];
+          return React.createElement('div', { key: i, 'data-line': i + 1, 'data-kind': kind,
+            style: { height: LINE_HEIGHT, background: i === current ? currentColor : tint, boxShadow: tint && i === current ? `inset 0 0 0 999px ${tint}` : undefined, borderRadius: 4 } },
+            line === '' ? '\u00a0' : highlightLine(line));
+        }));
     }
 
     /**
@@ -1034,6 +1086,7 @@ window.__ModuleLoader__.load({
       const gutterRef = useRef(null);
       const layerRef = useRef(null);
       const everFocused = useRef(false);
+      const previewRef = useRef(null); // 窄栏上方预览卡（分隔条拖动时量高度）
       const jumpRef = useRef(() => {});
       const [showDiag, setShowDiag] = useState(true);
       const [helpOpen, setHelpOpen] = useState(false);
@@ -1041,6 +1094,8 @@ window.__ModuleLoader__.load({
       const [trayTab, setTrayTab] = useState('background');
       const [figureSlot, setFigureSlot] = useState('left');
       const [stageManual, setStageManual] = useState(null);
+      const [previewH, setPreviewH] = useState(null); // 分隔条拖出的预览高度（px）；null = 自适应默认
+      const [focused, setFocused] = useState(false); // 编辑面聚焦：1px 细边框高亮代替刺眼的 outline
       // 布局按容器宽度响应：< 960（常规侧栏）→ 上下结构：舞台在编辑器上方（默认收起，可一键展开，限高 220 居中 16:9），
       // 编辑器占满 100% 宽，顶部恢复 5 个插入按钮，无托盘；>= 960 → 左右分栏，舞台旁着编辑器并带素材托盘。
       // stageManual 是用户在顶栏的手动选择：在任一布局下都优先于默认值。
@@ -1197,16 +1252,18 @@ window.__ModuleLoader__.load({
           if (labelLine >= 0) jumpTo(labelLine + 1); else onSwitch(choice.target);
         },
         onJump: (scene) => onSwitch(scene) });
-      const editorBody = React.createElement('div', { style: { display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 180, overflow: 'hidden' } },
+      // 编辑面：聚焦时 1px 细边框高亮（textarea 自身 outline 关掉），不再出现刺眼的粗蓝外框
+      const editorBody = React.createElement('div', { style: { display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 180, overflow: 'hidden', borderRadius: '0 8px 8px 0', boxShadow: focused ? `inset 0 0 0 1px ${T.accent}` : undefined } },
         gutter,
         React.createElement('div', { style: { position: 'relative', flex: '1 1 0', minWidth: 0, minHeight: 0, overflow: 'hidden' } },
           React.createElement(HighlightLayer, { text: target.content, current: cursorLine, currentColor: `color-mix(in srgb, ${T.accent} 10%, transparent)`, layerRef }),
           React.createElement('textarea', { ref, spellCheck: false, wrap: 'off', 'aria-label': target.scene,
             style: { ...style.textarea, position: 'absolute', inset: 0, width: '100%', height: '100%', padding: PAD, borderRadius: '0 8px 8px 0', fontFamily: MONO, fontSize: 12, lineHeight: `${LINE_HEIGHT}px`, resize: 'none', overflow: 'auto', whiteSpace: 'pre', minWidth: 0, maxWidth: '100%', boxSizing: 'border-box',
               // 文字透明：看到的是底下着色层；背景透明让当前行高亮透出来；caret 保持可见
-              background: 'transparent', color: 'transparent', caretColor: T.label1, WebkitTextFillColor: 'transparent' },
+              background: 'transparent', color: 'transparent', caretColor: T.label1, WebkitTextFillColor: 'transparent', outline: 'none' },
             value: target.content,
-            onFocus: () => { everFocused.current = true; syncCursor(); },
+            onFocus: () => { everFocused.current = true; setFocused(true); syncCursor(); },
+            onBlur: () => setFocused(false),
             onChange: (e) => { setTarget((cur) => ({ ...cur, content: e.target.value })); },
             onClick: syncCursor, onKeyUp: syncCursor, onSelect: syncCursor,
             onScroll: (e) => {
@@ -1216,17 +1273,46 @@ window.__ModuleLoader__.load({
               if (layerRef.current) { layerRef.current.scrollTop = top; layerRef.current.scrollLeft = left; }
             },
             onKeyDown: (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (isDirty && !busy) onSave(false); } } })));
+      // 窄容器（常规侧栏）：上下两张卡片。上方预览卡（白底圆角 + 极浅灰剧场衬底）里的舞台按容器自适应
+      // （width: min(100%, 720px)、max-height clamp(200px, 36vh, 420px)、16:9 居中），控制条与生效资源胶囊在舞台正下方居中；
+      // 卡片之间一条可上下拖动的分隔条（双击恢复默认）；下方编辑器卡占剩余高度（flex:1、min-height 240）并保留自己的双向滚动条。
+      const splitter = React.createElement('div', { role: 'separator', 'aria-orientation': 'horizontal', 'aria-label': t.dragPreview, title: t.dragPreview, tabIndex: -1,
+        onDoubleClick: () => setPreviewH(null),
+        onMouseDown: (e) => {
+          e.preventDefault();
+          const startY = e.clientY;
+          const startH = previewRef.current?.getBoundingClientRect().height ?? previewH ?? 300;
+          const onMove = (ev) => setPreviewH(Math.max(120, Math.min(window.innerHeight - 240, startH + ev.clientY - startY)));
+          const onUp = () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); };
+          window.addEventListener('mousemove', onMove); window.addEventListener('mouseup', onUp);
+        },
+        style: { flex: 'none', height: 8, margin: '-2px 0', cursor: 'row-resize', display: 'flex', alignItems: 'center', justifyContent: 'center', touchAction: 'none' } },
+        React.createElement('span', { style: { width: 36, height: 3, borderRadius: 2, background: T.border } }));
       const editor = wide
         // 宽容器：左右分栏，左编辑器 55%，右舞台 45%（≤420px）带托盘
         ? React.createElement('div', { style: { display: 'flex', flex: '1 1 0', minHeight: 180, marginTop: 8, minWidth: 0, overflow: 'hidden', gap: 10 } },
             React.createElement('div', { style: { display: 'flex', flex: '1 1 55%', minWidth: 0, minHeight: 0, overflow: 'hidden' } }, editorBody),
             stageOn && React.createElement('div', { style: { flex: '0 1 45%', minWidth: 0, minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column', width: '100%', maxWidth: 'min(420px, 100%)', boxSizing: 'border-box' } }, stagePanel))
-        // 窄容器（常规侧栏）：上下结构——舞台在上（可收起），编辑器 100% 宽在下
-        : React.createElement('div', { style: { display: 'flex', flexDirection: 'column', flex: '1 1 0', minHeight: 180, marginTop: 8, minWidth: 0, overflow: 'hidden', gap: 8 } },
-            stageOn && stagePanel,
-            editorBody);
+        : React.createElement('div', { style: { display: 'flex', flexDirection: 'column', flex: '1 1 0', minWidth: 0, minHeight: 0 } },
+            stageOn && React.createElement('div', { ref: previewRef, style: { flex: 'none', display: 'flex', flexDirection: 'column', gap: 6, padding: 10, borderRadius: 12, background: T.card, boxShadow: `0 0 0 1px ${T.border}`, minWidth: 0, overflow: 'hidden' } },
+              React.createElement('div', { style: { borderRadius: 8, padding: 6, background: '#F1F5F9' } },
+                React.createElement(StagePanel, { t, stage, baseUrl: preview, assets, mtimes,
+                  onStep: (delta) => stepTo(cursorLine + delta),
+                  onPlay: () => (onPlayFrom ? onPlayFrom(target.scene, stage.line) : onStartPreview()),
+                  compact: true, stageMaxHeight: previewH ?? undefined,
+                  onChoose: (choice) => {
+                    // 目标是本文件内的 label:行 → 光标跳过去；是别的 .txt → 切场景（有未保存修改先确认）
+                    if (!choice.target) return;
+                    const labelLine = target.content.split('\n').findIndex((l) => l.trim().startsWith('label:') && l.trim().slice(6).replace(/;.*$/, '').trim() === choice.target);
+                    if (labelLine >= 0) jumpTo(labelLine + 1); else onSwitch(choice.target);
+                  },
+                  onJump: (scene) => onSwitch(scene) })),
+              stageOn && splitter),
+            React.createElement('div', { style: { display: 'flex', flex: '1 1 0', minWidth: 0, minHeight: 240, overflow: 'hidden' } }, editorBody));
 
-      return React.createElement('div', { style: { display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0, minWidth: 0, overflow: 'hidden', width: '100%', maxWidth: '100%', boxSizing: 'border-box' } },
+      // 工作区：窄栏上下结构时整体可纵向滚动（窗口较矮时下方编辑器不被压扁；预览卡随之滚走，编辑器卡内部自己滚），
+      // 顶栏吸顶仍在；宽栏分栏时保持 overflow hidden（编辑器自己吃剩余高度）。
+      return React.createElement('div', { style: { display: 'flex', flexDirection: 'column', flex: wide ? '1 1 auto' : '0 0 auto', minHeight: wide ? 0 : '100%', minWidth: 0, overflowX: 'hidden', overflowY: wide ? 'hidden' : 'auto', width: '100%', maxWidth: '100%', boxSizing: 'border-box' } },
         bar,
         React.createElement('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, flex: 'none' } },
           // 顶部插入条：窄栏上下结构时始终显示（没有托盘）；宽栏舞台开着时整行隐藏，入口全在右下角托盘；宽栏舞台收起时回到顶部
@@ -1257,7 +1343,7 @@ window.__ModuleLoader__.load({
      * 缺图：文件不在 assets 列表里（或预览没跑）时显示轻量占位标签，不出现浏览器破图图标。
      * 下方：步进条（‹ 上一行 / 下一行 › / ▶ 从此幕试玩）、生效资源状态条（BG / 左 / 中 / 右 / BGM 胶囊）、素材速插托盘（背景 / 立绘 / 音频）。
      */
-    function StagePanel({ t, stage, baseUrl, assets, mtimes, onChoose, onJump, onStep, onPlay, tray, compact = false }) {
+    function StagePanel({ t, stage, baseUrl, assets, mtimes, onChoose, onJump, onStep, onPlay, tray, compact = false, stageMaxHeight = null }) {
       const resolve = (rel) => {
         if (!rel || !baseUrl) return null;
         const [dir, ...rest] = rel.split('/');
@@ -1273,9 +1359,10 @@ window.__ModuleLoader__.load({
       const hasText = stage.text !== undefined;
       const overlay = stage.choices ? 'choose' : stage.introLines ? 'intro' : stage.nextScene ? 'jump' : null;
       const figureEntries = Object.values(stage.figures);
-      // compact（窄栏上下结构）：画面限高 220px、按 16:9 居中，步进条与画面同行紧凑排布；不显示状态条
+      // compact（窄栏上下结构）：画面随容器自适应——width: min(100%, 720px)、max-height clamp(200px, 36vh, 420px)（分隔条拖动时用 stageMaxHeight），
+      // 按 16:9 居中，不再死锁高度留死白
       const frame = React.createElement('div', { role: 'img', 'aria-label': t.stageLabel(stage.line),
-        style: compact ? { position: 'relative', height: 220, aspectRatio: '16 / 9', maxWidth: '100%', margin: '0 auto', borderRadius: 8, overflow: 'hidden', background: '#111722', flex: 'none' } : { position: 'relative', width: '100%', aspectRatio: '16 / 9', borderRadius: 8, overflow: 'hidden', background: '#111722', flex: 'none' } },
+        style: compact ? { position: 'relative', width: 'min(100%, 720px)', maxHeight: stageMaxHeight ? `${stageMaxHeight}px` : 'clamp(200px, 36vh, 420px)', aspectRatio: '16 / 9', margin: '0 auto', borderRadius: 8, overflow: 'hidden', background: '#111722', flex: 'none' } : { position: 'relative', width: '100%', aspectRatio: '16 / 9', borderRadius: 8, overflow: 'hidden', background: '#111722', flex: 'none' } },
           // 背景层：固定 key=bg，URL 变化只换 src
           bg && React.createElement('img', { key: 'bg', src: bg, alt: '', style: { position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' } }),
           !bg && React.createElement('div', { key: 'bg-empty', style: { position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'rgba(255,255,255,0.25)', fontSize: 11 } }, stage.background ? t.missingAsset(stage.background) : t.noBackground),
@@ -1310,18 +1397,20 @@ window.__ModuleLoader__.load({
         React.createElement(IconButton, { label: t.prevLine, onClick: () => onStep(-1) }, ICONS.back),
         React.createElement(IconButton, { label: t.nextLine, onClick: () => onStep(1) }, ICONS.forward),
         onPlay && React.createElement(Button, { title: t.playFromLine(stage.line), onClick: onPlay, style: { flex: 1 } }, ICONS.play, ' ', t.playFromLineLabel));
+      const pills = React.createElement('div', { style: { display: 'flex', flexWrap: 'wrap', justifyContent: compact ? 'center' : 'flex-start', gap: 4, fontSize: 11, flex: 'none' } },
+        React.createElement('span', { style: { ...PILL_SOFT, color: stage.background ? T.label1 : T.label3 } }, `BG ${stage.background ? stage.background.split('/').pop() : t.noBackground}`),
+        ...figureEntries.map((f) => React.createElement('span', { key: `${f.slot}:${f.file}`, style: PILL_SOFT, title: f.file }, `${slotName[f.slot] ?? f.slot} ${f.file.split('/').pop()}`)),
+        stage.bgm && React.createElement('span', { style: PILL_SOFT }, `BGM ${stage.bgm.split('/').pop()}`));
       if (compact) {
-        // 上下结构：画面（限高 220、居中）在上，步进条紧贴其下；状态条与托盘不显示
-        return React.createElement('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, flex: 'none', minWidth: 0, overflow: 'hidden' } }, frame, stepBar);
+        // 上下结构：画面居中在上，步进条与资源胶囊在画面正下方居中（同宽 = max 720px）；托盘不显示
+        return React.createElement('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, flex: 'none', minWidth: 0, overflow: 'hidden' } },
+          frame,
+          React.createElement('div', { style: { width: 'min(100%, 720px)', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 6 } }, stepBar, pills));
       }
       return React.createElement('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, flex: '1 1 auto', minHeight: 0, minWidth: 0 } },
         frame,
         stepBar,
-        // 状态条：当前帧生效的资源，柔和浅灰胶囊 + 槽位前缀
-        React.createElement('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 4, fontSize: 11, flex: 'none' } },
-          React.createElement('span', { style: { ...PILL_SOFT, color: stage.background ? T.label1 : T.label3 } }, `BG ${stage.background ? stage.background.split('/').pop() : t.noBackground}`),
-          ...figureEntries.map((f) => React.createElement('span', { key: `${f.slot}:${f.file}`, style: PILL_SOFT, title: f.file }, `${slotName[f.slot] ?? f.slot} ${f.file.split('/').pop()}`)),
-          stage.bgm && React.createElement('span', { style: PILL_SOFT }, `BGM ${stage.bgm.split('/').pop()}`)),
+        pills,
         // 素材速插托盘
         tray && React.createElement(AssetTray, { t, assets, baseUrl, mtimes, tray }));
     }
@@ -1716,6 +1805,8 @@ window.__ModuleLoader__.load({
       normalizeSceneName,
       deriveStageState,
       tokenizeLine,
+      lineKind,
+      speakerColor,
       apply(ctx) {
         // 在 apply 时把要用的服务都取出来绑好，之后的回调不再碰 ctx：
         // Cordis 上下文一旦失活，ctx.xxx 会抛 "cannot get required service in inactive context"，

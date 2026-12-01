@@ -231,8 +231,8 @@ test('the outline editor renders every story field on two-row character cards an
   for (const label of ['背景', '立绘', 'BGM', '语音', '分支']) assert.match(script, new RegExp(`title="插入 · ${label}"[^>]*><svg.*?</svg> ${label}</button>`), label);
   assert.match(script, /<a href="http:\/\/127\.0\.0\.1:7904\/" target="_blank"[^>]*>.*?预览<\/a>/, 'a running preview is one click away from the editor');
   // 全高度布局：主区不滚，编辑器吃掉剩余高度
-  assert.match(script, /display:flex;flex-direction:column;flex:1 1 auto;min-width:0;min-height:0;overflow:hidden/, 'script view: the main area does not scroll');
-  assert.match(script, /flex-direction:column;flex:1 1 0;min-height:180px;margin-top:8px;min-width:0;overflow:hidden;gap:8px"><div style="display:flex;flex:1 1 auto;min-width:0;min-height:180px;overflow:hidden"><div aria-hidden="true"/, 'narrow container: stacked layout, stage hidden, editor takes full width with the gutter on the left; every level clips');
+  assert.match(script, /display:flex;flex-direction:column;flex:0 0 auto;min-height:100%;min-width:0;overflow-x:hidden;overflow-y:auto/, 'narrow script view: the workspace scrolls vertically (clips horizontally) so the editor is never squashed in a short window');
+  assert.match(script, /flex-direction:column;flex:0 0 auto;min-height:100%;min-width:0;overflow-x:hidden;overflow-y:auto[^"]*"><div style="position:sticky[\s\S]*?<div style="display:flex;flex:1 1 auto;min-width:0;min-height:180px;overflow:hidden[^"]*"><div aria-hidden="true"/, 'narrow container: stacked layout, stage hidden, editor takes full width with the gutter on the left; every level clips');
   assert.match(script, /title="显示舞台"/, 'the stage toggle sits in the bar and offers to show it when the panel is narrow');
   // 编辑区：关软换行，每条逻辑行 1 行高；透明 textarea 叠在同字体 / 同内边距 / 同行高的着色层上
   assert.match(script, /<textarea[^>]*wrap="off"[^>]*white-space:pre/, 'soft wrap is off so gutter numbers stay 1:1 with logical lines');
@@ -241,8 +241,8 @@ test('the outline editor renders every story field on two-row character cards an
   assert.match(script, /<textarea[^>]*style="[^"]*background:transparent;color:transparent;[^"]*"/, 'textarea text is transparent (the layer shows through)');
   assert.match(script, /<textarea[^>]*style="[^"]*caret-color:var\(--dsw-alias-label-primary[^"]*"/, 'caret stays visible');
   // 语法着色：说话人琥珀加粗（本用例的 WebGAL:Hi 是对话）；注释斜体见舞台用例
-  assert.match(script, /<span data-tok="speaker" style="color:#0F766E;font-weight:700">WebGAL<\/span>/, 'a speaker prefix is teal + bold');
-  assert.match(script, /<div data-line="1" style="[^"]*background:color-mix\(in srgb, var\(--dsw-alias-brand-primary[^"]*\) 10%, transparent\)[^"]*">/, 'the current line has a soft accent bar in the layer');
+  assert.match(script, /<span data-tok="speaker" style="color:#(0F766E|1D4ED8|9D174D);font-weight:700">WebGAL<\/span>/, 'a speaker prefix is one of three bold hues');
+  assert.match(script, /<div data-line="1" data-kind="dialogue" style="height:20px;background:color-mix\(in srgb, var\(--dsw-alias-brand-primary[^"]*\) 10%, transparent\);border-radius:4px">/, 'the current line has a soft accent bar in the layer');
   assert.match(script, /<div style="[^"]*color:var\(--dsw-alias-brand-primary[^"]*\);font-weight:700;[^"]*">1<\/div>/, 'the gutter emphasises the current line number');
   assert.doesNotMatch(script, /Agent 改了这个文件/, 'no conflict banner without a conflict');
   assert.doesNotMatch(script, /启动预览|停止预览/, 'no overview controls leak into the editor');
@@ -311,9 +311,10 @@ test('the script editor shows a cursor-following stage beside the editor when th
     'changeFigure:anon.png -right;',
     'bgm:after_school.wav;',
     '祥子:今天天气真好。;',
+    ':只是旁白;',
     'choose:去天台:label_a|留在教室:chapter2.txt;',
     'label:label_a;',
-    'intro:第一行|第二行;',
+    'intro:第一行|第二行 -hold;',
     'changeScene:chapter2.txt;',
     'changeFigure:missing.png -left;',
     '',
@@ -334,13 +335,20 @@ test('the script editor shows a cursor-following stage beside the editor when th
   assert.match(dialogue, /<span style="[^"]*background:rgba\(15, 23, 42, 0\.72\)[^"]*" title="bgm\/after_school\.wav">♪ after_school\.wav<\/span>/, 'bgm marker is a dark pill');
   // 状态条：浅灰圆角胶囊 + 槽位前缀，无硬边框
   assert.match(dialogue, /background:var\(--dsw-alias-bg-layer-2[^"]*\)[^"]*">BG night_sky\.jpg<\/span>/, 'status bar: BG prefix');
-  // Token 级着色：指令深蓝加粗、目标（文件名 / label / choose 的 :target）紫罗兰、flag 青蓝、说话人深青绿加粗、结构符与注释浅灰
+  // Token 级着色：指令深蓝加粗、目标（文件名 / label / choose 的 :target）紫罗兰、flag 青蓝、说话人按名字哈希取三色之一加粗、
+  // 台词正文纯黑、旁白 / intro 正文板岩灰、结构符与注释浅灰；行级底色：演出冷蓝、流程暖紫
   assert.match(dialogue, /<span data-tok="command" style="color:#2563EB;font-weight:700">changeBg<\/span><span data-tok="structure" style="color:#94A3B8">:<\/span><span data-tok="target" style="color:#7C3AED">night_sky\.jpg<\/span>/, 'command / colon / asset name');
   assert.match(dialogue, /<span data-tok="flag" style="color:#0284C7"> -next<\/span><span data-tok="structure" style="color:#94A3B8">;<\/span>/, 'flags cyan, semicolon grey');
   assert.match(dialogue, /<span data-tok="target" style="color:#7C3AED">soyo\.png<\/span><span data-tok="flag" style="color:#0284C7"> -left -id=soyo<\/span>/, '-id=… is a flag, the file name is a target');
   assert.match(dialogue, /<span data-tok="comment" style="color:#94A3B8;font-style:italic">; 注释<\/span>/, 'comment lines are grey italics');
-  assert.match(dialogue, /<span data-tok="speaker" style="color:#0F766E;font-weight:700">祥子<\/span><span data-tok="structure" style="color:#94A3B8">:<\/span>今天天气真好。/, 'a named speaker is teal + bold; its colon is grey');
-  assert.match(dialogue, /data-tok="command" style="color:#2563EB;font-weight:700">choose<\/span><span data-tok="structure" style="color:#94A3B8">:<\/span>去天台<span data-tok="structure" style="color:#94A3B8">:<\/span><span data-tok="target" style="color:#7C3AED">label_a<\/span><span data-tok="structure" style="color:#94A3B8">\|<\/span>留在教室<span data-tok="structure" style="color:#94A3B8">:<\/span><span data-tok="target" style="color:#7C3AED">chapter2\.txt<\/span>/, 'choose: option text plain (no span), | and : grey, each :target violet');
+  assert.match(dialogue, /<span data-tok="speaker" style="color:#(0F766E|1D4ED8|9D174D);font-weight:700">祥子<\/span><span data-tok="structure" style="color:#94A3B8">:<\/span><span data-tok="text" style="color:#0F172A">今天天气真好。<\/span>/, 'a named speaker is one of three bold hues; its colon is grey; dialogue body is near-black');
+  assert.match(dialogue, /data-tok="command" style="color:#2563EB;font-weight:700">choose<\/span><span data-tok="structure" style="color:#94A3B8">:<\/span><span data-tok="text" style="color:#0F172A">去天台<\/span><span data-tok="structure" style="color:#94A3B8">:<\/span><span data-tok="target" style="color:#7C3AED">label_a<\/span><span data-tok="structure" style="color:#94A3B8">\|<\/span><span data-tok="text" style="color:#0F172A">留在教室<\/span><span data-tok="structure" style="color:#94A3B8">:<\/span><span data-tok="target" style="color:#7C3AED">chapter2\.txt<\/span>/, 'choose: option text plain, | and : grey, each :target violet');
+  // 行级底色：changeBg 行冷蓝、choose / label 行暖紫；对话 / 旁白行无底色
+  assert.match(dialogue, /data-kind="media" style="height:20px;background:rgba\(37, 99, 235, 0\.045\)/, 'media lines get a cool-blue tint');
+  assert.match(dialogue, /data-kind="flow" style="height:20px;background:(color-mix\(in srgb, var\(--dsw-alias-brand-primary[^"]*\) 10%, transparent\)|rgba\(124, 58, 237, 0\.05\))/, 'flow lines get a warm-purple tint (or the current-line bar when the cursor is on them)');
+  // 对话行本身无底色（本例里第 6 行正是光标行，所以看到的是当前行底条；旁白行第 7 行证明无 tint）
+  assert.match(dialogue, /data-kind="narration" style="height:20px;border-radius:4px">/, 'narration lines carry no tint');
+  assert.doesNotMatch(dialogue, /data-kind="dialogue" style="[^"]*rgba\(37, 99, 235/, 'dialogue lines never get the media tint');
   assert.match(dialogue, /title="figure\/soyo\.png"[^>]*>左 soyo\.png<\/span>/, 'status bar: 左 slot prefix');
   assert.match(dialogue, /<span style="[^"]*"[^>]*>右 anon\.png<\/span>/, 'status bar: 右 slot prefix');
   assert.match(dialogue, /<span style="[^"]*">BGM after_school\.wav<\/span>/, 'status bar: BGM prefix');
@@ -362,18 +370,18 @@ test('the script editor shows a cursor-following stage beside the editor when th
   assert.match(branchTab, /本文件的 label[\s\S]*?<button type="button" title="跳到 label_a"[^>]*>↳ label_a<\/button>/, 'labels in this file insert jumpLabel:');
   assert.match(branchTab, /其他场景[\s\S]*?<button type="button" title="跳到 start\.txt"[^>]*>→ start · start\.txt<\/button>/, 'other scenes insert changeScene:');
   // 第 6 行：choose → 选项按钮；目标是本文件 label → 点它跳行，目标是别的 .txt → 切场景
-  const choose = render(content, 6);
+  const choose = render(content, 7);
   assert.match(choose, /<button type="button" title="跳到 label_a"[^>]*>去天台<\/button>/, 'a label target is clickable in place');
   assert.match(choose, /<button type="button" title="跳到 chapter2\.txt"[^>]*>留在教室<\/button>/, 'a scene target is clickable too');
   assert.doesNotMatch(choose, /<span style="white-space:pre-wrap[^"]*">今天天气真好/, 'no dialogue box on a choose line');
   // 第 7 行：label → 纯演出，无对话框，构图可见
-  assert.doesNotMatch(render(content, 7), /<span style="white-space:pre-wrap[^"]*">今天天气真好|title="跳到 label_a"/, 'a label line shows the composition only');
+  assert.doesNotMatch(render(content, 8), /<span style="white-space:pre-wrap[^"]*">今天天气真好|title="跳到 label_a"/, 'a label line shows the composition only');
   // 第 8 行：intro
-  assert.match(render(content, 8), /第一行<\/div><div>第二行/, 'intro lines render centred on a dark overlay');
+  assert.match(render(content, 9), /第一行<\/div><div>第二行/, 'intro lines render centred on a dark overlay');
   // 第 9 行：changeScene
-  assert.match(render(content, 9), /→ chapter2\.txt/, 'a jump hint names the next scene');
+  assert.match(render(content, 10), /→ chapter2\.txt/, 'a jump hint names the next scene');
   // 第 10 行：引用不存在的立绘 → 缺图占位，不是破图
-  const missing = render(content, 10);
+  const missing = render(content, 11);
   assert.doesNotMatch(missing, /src="[^"]*missing\.png"/, 'no broken <img> for a missing file');
   assert.match(missing, /缺图 figure\/missing\.png/, 'a lightweight placeholder names the missing file');
   assert.doesNotMatch(missing, /src="[^"]*soyo\.png"/, 'the left slot was replaced by the missing figure');
@@ -396,27 +404,38 @@ test('the script editor shows a cursor-following stage beside the editor when th
   // 横向溢出防护：编辑区根、左右两栏、编辑器包装层都 min-width:0 + overflow:hidden；右栏 max-width 不超过 100%
   assert.match(src, /minHeight: 180, marginTop: 8, minWidth: 0, overflow: 'hidden', gap: 10 \}/, 'wide editor root clips');
   assert.match(src, /flex: '1 1 55%', minWidth: 0, minHeight: 0, overflow: 'hidden' \}/, 'wide left column clips');
-  assert.match(src, /display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 180, overflow: 'hidden' \} \},\s*gutter,/, 'editor body wrapper clips');
+  assert.match(src, /display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 180, overflow: 'hidden', borderRadius: '0 8px 8px 0', boxShadow: focused \? `inset 0 0 0 1px \$\{T\.accent\}` : undefined \} \},\s*gutter,/, 'editor body wrapper clips (and carries the focus ring)');
   assert.match(src, /position: 'relative', flex: '1 1 0', minWidth: 0, minHeight: 0, overflow: 'hidden' \}/, 'editor scroll wrapper clips');
   assert.match(src, /maxWidth: 'min\(420px, 100%\)', boxSizing: 'border-box'/, 'right column never exceeds its container');
   assert.match(src, /whiteSpace: 'pre', minWidth: 0, maxWidth: '100%', boxSizing: 'border-box',/, 'textarea itself is capped at 100%');
   assert.match(src, /const EDITOR_PAD = '10px 16px 10px 8px';/, 'editor keeps a 16px right padding so long lines never touch the border');
-  // 窄栏（< 960，常规侧栏）：上下结构——舞台在编辑器上方（限高 220、居中 16:9、紧凑步进条），编辑器 100% 宽，顶部 5 个按钮在，无托盘
-  const stacked = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 500, 12: true, 13: false, 14: 5, 15: 'background', 16: 'left', 17: true });
-  assert.match(stacked, /flex-direction:column;flex:1 1 0;min-height:180px;margin-top:8px;min-width:0;overflow:hidden;gap:8px"><div style="display:flex;flex-direction:column;gap:6px;flex:none;min-width:0;overflow:hidden"><div role="img" aria-label="第 6 行的舞台" style="position:relative;height:220px;aspect-ratio:16 ?\/ ?9;max-width:100%;margin:0 auto/, 'stacked: stage above the editor, capped at 220px, centred');
+  // 窄栏（< 960，常规侧栏）：上下两张卡片——上方预览卡（白底圆角 + 剧场衬底）里的舞台自适应（width: min(100%,720px)、max-height clamp、16:9 居中），
+  // 控件与资源胶囊在画面正下方居中（同宽）；卡片间一条可拖动分隔条（双击恢复）；下方编辑器卡 flex:1、min-height 240，保留自己的滚动
+  const stacked = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 500, 12: true, 13: false, 14: 5, 15: 'background', 16: 'left', 17: true, 18: null, 19: false });
+  assert.match(stacked, /<div style="[^"]*flex:none;[^"]*border-radius:12px;[^"]*background:var\(--dsw-alias-bg-layer-1[^"]*\)[^"]*"><div style="border-radius:8px;padding:6px;background:#F1F5F9"><div style="display:flex;flex-direction:column;gap:6px;flex:none;min-width:0;overflow:hidden"><div role="img" aria-label="第 6 行的舞台" style="position:relative;width:min\(100%, 720px\);max-height:clamp\(200px, 36vh, 420px\);aspect-ratio:16 ?\/ ?9;margin:0 auto/, 'stacked: white preview card with a theatre backdrop; the stage adapts (≤720px, clamp height, 16:9, centred) instead of a fixed 220px');
+  assert.match(stacked, /<div style="width:min\(100%, 720px\);margin:0 auto;display:flex;flex-direction:column;gap:6px"><div style="display:flex;align-items:center;gap:6px;flex:none">/, 'stacked: step bar is centred under the stage at the stage width');
+  assert.match(stacked, /justify-content:center;gap:4px;font-size:11px;flex:none"><span style="[^"]*">BG night_sky\.jpg<\/span>/, 'stacked: effective-asset pills sit centred under the stage');
   assert.match(stacked, /title="上一行"/);
-  assert.match(stacked, /title="从第 6 行开始试玩"[^>]*>.*?从此行试玩/, 'stacked: compact step bar under the frame');
+  assert.match(stacked, /title="从第 6 行开始试玩"[^>]*>.*?从此行试玩/, 'stacked: play-from-line button in the centred control row');
+  assert.match(stacked, /role="separator" aria-orientation="horizontal" aria-label="拖动调整预览高度 · 双击恢复默认"[^>]*cursor:row-resize/, 'stacked: a draggable splitter sits between the two cards');
+  assert.match(stacked, /<div style="display:flex;flex:1 1 0;min-width:0;min-height:240px;overflow:hidden"><div style="display:flex;flex:1 1 auto;min-width:0;min-height:180px;overflow:hidden/, 'stacked: editor card takes the remaining height (min 240) and keeps its own scroll');
   assert.doesNotMatch(stacked, /role="tab"/, 'no asset tray in the stacked layout');
-  assert.doesNotMatch(stacked, /">BG night_sky\.jpg<\/span>/, 'no status bar in the stacked layout');
   for (const label of ['背景', '立绘', 'BGM', '语音', '分支']) assert.match(stacked, new RegExp(`title="插入 · ${label}"`), `stacked: top-bar + ${label} is present`);
   assert.match(stacked, /title="收起舞台"/, 'manual toggle wins over the width heuristic');
+  // 分隔条拖出的高度覆盖 clamp；双击恢复为 null
+  const dragged = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 500, 12: true, 13: false, 14: 5, 15: 'background', 16: 'left', 17: true, 18: 333, 19: false });
+  assert.match(dragged, /max-height:333px;aspect-ratio:16 ?\/ ?9/, 'a dragged height replaces the clamp');
+  // 聚焦：textarea 关 outline，编辑面用 1px 细边框高亮（这里是未聚焦态：没有 inset box-shadow）
+  assert.match(stacked, /outline:none/, 'textarea outline is off');
+  assert.match(src, /onDoubleClick: \(\) => setPreviewH\(null\)/, 'double-click on the splitter resets the preview height');
+  assert.match(src, /boxShadow: focused \? `inset 0 0 0 1px \$\{T\.accent\}` : undefined/, 'focus shows as a 1px accent ring on the editor face, not a thick outline');
   // 宽栏（>= 960）舞台开着：顶部插入条隐藏，托盘在
   for (const label of ['背景', '立绘', 'BGM', '语音', '分支']) assert.doesNotMatch(dialogue, new RegExp(`title="插入 · ${label}"`), `wide + stage on: no top-bar + ${label}`);
   assert.match(dialogue, /role="tab"/, 'wide + stage on: the tray is present');
 });
 
 test('tokenizeLine splits a line into semantic tokens that concatenate back to the exact source', () => {
-  const { tokenizeLine } = loadClientSpec().factory(requireReact);
+  const { tokenizeLine, lineKind, speakerColor } = loadClientSpec().factory(requireReact);
   const k = (line) => tokenizeLine(line).map((t) => `${t.kind}:${t.text}`);
   // 每种片段拼回去逐字等于原行——等宽字体下光标与着色层严格重合的前提
   for (const line of ['changeBg:sunset_sky.jpg -next;', '爱音:今天也要加油哦 -notend;', ':只是旁白;', 'choose:去天台:chapter2_soyo.txt|留在教室:label_a;', 'label:home;', 'changeScene:chapter2_anon.txt;', '; 注释行', '', '   ', 'bgm:none -volume=40 -fade=1000;']) {
@@ -425,7 +444,16 @@ test('tokenizeLine splits a line into semantic tokens that concatenate back to t
   assert.deepEqual(k('changeBg:sunset_sky.jpg -next;'), ['command:changeBg', 'structure::', 'target:sunset_sky.jpg', 'flag: -next', 'structure:;']);
   assert.deepEqual(k('changeFigure:anon.png -left -id=anon;'), ['command:changeFigure', 'structure::', 'target:anon.png', 'flag: -left -id=anon', 'structure:;'], '-id=… is a flag, the file name is a target');
   assert.deepEqual(k('爱音:今天也要加油哦 -notend;'), ['speaker:爱音', 'structure::', 'text:今天也要加油哦', 'flag: -notend', 'structure:;'], 'a named speaker; body text plain');
-  assert.deepEqual(k(':只是旁白;'), ['structure::', 'text:只是旁白', 'structure:;'], 'a narration colon is structure, not speaker');
+  assert.deepEqual(k(':只是旁白;'), ['structure::', 'narration:只是旁白', 'structure:;'], 'a narration colon is structure and its body is slate-grey narration, not black dialogue');
+  assert.deepEqual(k('intro:第一行|第二行 -hold;'), ['command:intro', 'structure::', 'narration:第一行', 'structure:|', 'narration:第二行', 'flag: -hold', 'structure:;'], 'intro body is narration (slate), | is grey structure, -hold is a cyan flag; never violet');
+  assert.deepEqual(k('changeScene:ending.txt;'), ['command:changeScene', 'structure::', 'target:ending.txt', 'structure:;'], 'a scene jump file is violet');
+  assert.deepEqual(k('jumpLabel:home;'), ['command:jumpLabel', 'structure::', 'target:home', 'structure:;'], 'a jumpLabel target is violet');
+  assert.deepEqual(k('setVar:flag=1;'), ['command:setVar', 'structure::', 'text:flag=1', 'structure:;'], 'setVar content is plain text, not violet (not an asset / target)');
+  // 行级分类：演出 → media、流程（含 setVar）→ flow、对话 / 旁白 / 注释
+  assert.deepEqual(['changeBg:a.jpg;', 'choose:A:x;', 'label:x;', '爱音:你好;', ':旁白;', '; 注释', 'intro:一|二;', 'setVar:a=1;'].map(lineKind), ['media', 'flow', 'flow', 'dialogue', 'narration', 'comment', 'flow', 'flow']);
+  // 说话人哈希：确定性且落在三种色相内
+  const palette = new Set(['祥子', '爱音', '素世', 'WebGAL'].map((n) => speakerColor(n)));
+  assert.ok(palette.size >= 2 && [...palette].every((c) => ['#0F766E', '#1D4ED8', '#9D174D'].includes(c)), 'different speakers spread over the three hues');
   assert.deepEqual(k('choose:去天台:chapter2_soyo.txt|留在教室:label_a;'), ['command:choose', 'structure::', 'text:去天台', 'structure::', 'target:chapter2_soyo.txt', 'structure:|', 'text:留在教室', 'structure::', 'target:label_a', 'structure:;'], 'choose: each :target violet, option text plain, | grey');
   assert.deepEqual(k('label:home;'), ['command:label', 'structure::', 'target:home', 'structure:;'], 'a label name is a target');
   assert.deepEqual(k('; 注释行'), ['comment:; 注释行']);
@@ -488,7 +516,7 @@ test('static review guards: theme tokens exist, one grid only in the wide branch
   for (const token of used) assert.ok(/--dsw-alias-(state-error-primary|state-success-primary|state-warn-primary|button-primary-hover|label-on-color|label-primary|label-secondary|label-tertiary|bg-layer-1|bg-layer-2|border-l2|brand-primary|interactive-bg-hover)$/.test(token), `unexpected token ${token}`);
   assert.ok(!/--dsw-alias-color-/.test(src), 'no made-up --dsw-alias-color-* names');
   // 语法着色的六个语义色是设计稿字面值（用户指定、白底对比度已核），不走主题 token；其余 hex 必须在 var() fallback 里
-  assert.ok(!/#[0-9a-fA-F]{3,8}\)/.test(src.replace(/var\([^)]*\)/g, '').replace(/tok(Command|Target|Flag|Speaker|Struct): '#[0-9A-F]{6}',/g, '')), 'every hex outside the syntax palette lives in a var() fallback');
+  assert.ok(!/#[0-9a-fA-F]{3,8}\)/.test(src.replace(/var\([^)]*\)/g, '').replace(/tok(Command|Target|Flag|SpeakerA|SpeakerB|SpeakerC|Text|Narration|Struct): '#[0-9A-F]{6}',/g, '').replace(/background: '#F1F5F9'/g, '')), 'every hex outside the syntax palette and the theatre backdrop lives in a var() fallback');
   // 画布 / 卡片：输入框和次级按钮用卡片底色 + border-l2
   assert.match(src, /field: \{.*background: T\.card/);
   assert.match(src, /textarea: \{.*background: T\.card/);
@@ -500,7 +528,7 @@ test('static review guards: theme tokens exist, one grid only in the wide branch
   assert.ok(!/saveHint/.test(src), 'no teaching copy under the editor');
   assert.ok((src.match(/lineHeight: `\$\{LINE_HEIGHT\}px`/g) ?? []).length >= 2, 'textarea and gutter share one line height');
   assert.match(src, /gutterRef\.current\.scrollTop = top;\s*if \(layerRef\.current\) \{ layerRef\.current\.scrollTop = top; layerRef\.current\.scrollLeft = left; \}/, 'the gutter and the highlight layer follow the textarea scroll (both axes for the layer)');
-  assert.match(src, /const SCRIPT_MAIN = \{ display: 'flex', flexDirection: 'column', flex: '1 1 auto', minWidth: 0, minHeight: 0, overflow: 'hidden'/, 'script view: the main area does not scroll');
+  assert.match(src, /const SCRIPT_MAIN = \{ display: 'flex', flexDirection: 'column', flex: '1 1 auto', minWidth: 0, minHeight: 0, overflowX: 'hidden', overflowY: 'auto'/, 'the script main area is the vertical scroll container (two-level scrolling)');
   assert.ok(!/vocal:\$\{/.test(src), 'voice is the -file parameter on a dialogue line, never a made-up vocal: command');
   // 插入语句写相对资源目录的裸路径（WebGAL 指令内容相对 game/<dir>/），不再带 figure/ bgm/ 目录前缀
   assert.match(src, /statement: \(f\) => `changeBg:\$\{f\} -next;`/);
