@@ -12,6 +12,7 @@ import { createPreviewManager } from '../src/preview-server.js';
 import { refreshStatus, readStatus } from '../src/status.js';
 import { readStory } from '../src/story.js';
 import { makeProject, VALID_PROJECT } from './helpers.js';
+import { connectSync } from './ws-client.js';
 
 /** 把文件表写到 root 下（makeProject 建的是临时目录本身，这里需要一个子目录当工程）。 */
 function materialize(root, files) {
@@ -168,6 +169,35 @@ test('preview with a scene pins the entry scene for the panel\'s "play from here
   const plain = await run({ a: 'preview', dir: 'game-project', port: 0 });
   assert.doesNotMatch(plain.text, /starting from/);
   assert.equal(readStatus(root).previewScene, null, 'a plain start unpins');
+});
+
+test('preview jump switches an open preview page over the editor-sync socket without pinning or reloading', async t => {
+  const { root, run, preview } = setup(t);
+  materialize(root, VALID_PROJECT);
+  const started = await run({ a: 'preview', dir: 'game-project', port: 0 });
+  const url = started.text.match(/running at (\S+)/)[1];
+  const before = readStatus(root).preview;
+  assert.equal(readStatus(root).previewSync, false, 'no page connected yet');
+  const queued = await run({ a: 'preview', dir: 'game-project', action: 'jump', scene: 'chapter2.txt' });
+  assert.match(queued.text, /^Jumped to chapter2\.txt \(will apply once the preview page connects\)\./, 'queued, not pinned');
+  assert.equal(preview.status(root).startScene, null, 'jump never pins start.txt');
+  assert.equal(readStatus(root).preview, before, 'same server, no restart');
+
+  // 一个“页面”连上来：收到注册应答，然后立刻收到排队的那次跳幕；看完就关，免得 stopAll 等 keep-alive 连接
+  const ws = await connectSync(url);
+  ws.send({ kind: 'request', type: 'session.register-preview', requestId: 'r-1', payload: {} });
+  const reply = await ws.next();
+  assert.deepEqual([reply.kind, reply.type, reply.requestId], ['response', 'session.register-preview', 'r-1']);
+  const jump = await ws.next();
+  assert.deepEqual([jump.kind, jump.type, jump.payload], ['request', 'preview.command.sync-scene', { sceneName: 'chapter2.txt', sentenceId: 0 }]);
+  // 快照是 jump 那一刻写的（当时页面还没连上），页面连上后下一次命令会把它刷成 true
+  assert.equal(preview.status(root).syncConnected, 1, 'manager sees the registered page');
+  // 已连接时再跳：立刻推，且快照记下已连接
+  const again = ws.next();
+  await run({ a: 'preview', dir: 'game-project', action: 'jump', scene: 'start.txt' });
+  assert.deepEqual((await again).payload, { sceneName: 'start.txt', sentenceId: 0 });
+  assert.equal(readStatus(root).previewSync, true, 'snapshot reports the page as connected');
+  await ws.close();
 });
 
 test('write refuses to clobber a scene the agent changed after the panel opened it, unless forced', async t => {

@@ -111,9 +111,17 @@ export function createCommands({ ctx, config, preview, assets }) {
         refresh(root);
         return 'Preview stopped.';
       }
+      // jump：预览页已经打开着——通过编辑器同步 WebSocket 直接切到 scene 第 1 行，不重载、不改 start.txt
+      if (action === 'jump') {
+        if (!scene) throw new Error('webgal preview jump needs "scene".');
+        const state = await preview.start(root, port ?? DEFAULT_PORT, { runtimeDir: resolveRuntimeDir(config.runtimeDir)?.dir ?? null, runtimeVersion: resolveRuntimeDir(config.runtimeDir)?.version ?? null });
+        preview.jump(root, scene, 0);
+        refresh(root);
+        return `Jumped to ${scene}${state.syncConnected ? '' : ' (will apply once the preview page connects)'}.`;
+      }
       if (action === 'restart') await preview.stop(root);
       const runtime = resolveRuntimeDir(config.runtimeDir);
-      // scene：面板「从此幕试玩」——预览服务对 start.txt 的请求改回 changeScene:<scene>;；不带 scene 的一切 start 都从头开始
+      // scene：钉住开场场景——预览服务对 start.txt 的请求改回 changeScene:<scene>;；不带 scene 的一切 start 都从头开始
       const state = await preview.start(root, port ?? DEFAULT_PORT, { runtimeDir: runtime?.dir ?? null, runtimeVersion: runtime?.version ?? null, startScene: scene ?? null });
       refresh(root);
       return `Preview running at ${state.url} (WebGAL ${runtime ? runtime.version : 'runtime not installed: project files only'})${state.startScene ? `, starting from ${state.startScene}` : ''}.`;

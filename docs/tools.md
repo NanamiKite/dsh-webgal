@@ -89,10 +89,11 @@ webgal_preview(project_dir, action, port?, scene?)
 |---|---|
 | `start` | 启动；该工程已有服务则直接返回它。不带 `scene` 的一切 `start` 都从头开始 |
 | `stop` | 停止该工程的服务 |
-| `status` | 报告是否在运行及地址、钉住的开场场景 |
+| `status` | 报告是否在运行及地址、钉住的开场场景、已连接的预览页数 |
+| `jump` | 让已经打开的预览页切到 `scene` 第 1 行：走 WebGAL 自带的编辑器同步 WebSocket（`/api/webgalsync`），不重载、不改磁盘。页面还没连上就排队，连上即推；预览没跑会先启动 |
 
 - `port` 缺省 8089，`0` 由系统分配空闲端口。
-- `scene`（如 `chapter2.txt`）：**从此幕试玩**。WebGAL 引擎固定从 `game/scene/start.txt` 开场，给了 `scene` 后预览服务对 `start.txt` 的请求改回一段 `changeScene:<scene>;`，其他场景照常，磁盘上的 `start.txt` 一个字节都不动；直到下一次不带 `scene` 的 `start`。面板章节行上的 `▶` 走的就是这条。
+- `scene`（如 `chapter2.txt`）：配合 `jump` 是原地跳幕；配合 `start` 是兜底的「钉住开场场景」——预览服务对 `start.txt` 的请求改回一段 `changeScene:<scene>;`，其他场景照常，磁盘上的 `start.txt` 一个字节都不动，直到下一次不带 `scene` 的 `start`。
 - 目录请求默认取 `index.html`；越界路径、解码失败和不存在的文件都返回 404。
 - 插件卸载时停止全部预览服务。
 
