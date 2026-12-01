@@ -389,19 +389,38 @@ test('character rows open the outline at that entry and the + seeds a new charac
   assert.equal((seeded.match(/autofocus=""/g) ?? []).length, 1, 'its id input is focused');
 });
 
-test('the outline editor renders every story field on two-row character cards and the script editor shows the dirty state and per-file diagnostics', () => {
+test('the outline editor renders the work card plus character and chapter sub-cards, and the script editor shows the dirty state and per-file diagnostics', () => {
   const status = {
     title: 'T', story: { title: 'T', premise: 'P', notes: 'N', characters: [{ id: 'soyo', name: '祥子', role: '主角', figure: 'figure/soyo.png' }], chapters: [{ id: 'ch1', title: '放学后', scene: 'chapter1.txt', summary: 'S', branches: [{ label: '去天台', to: 'ch2' }] }, { id: 'ch2' }] },
-    scenes: ['chapter1.txt', 'start.txt'], assets: { figure: ['soyo.png', 'other.png'], background: ['night_sky.jpg'], bgm: ['after_school.wav'], vocal: ['V3.ogg'] }, diagnostics: [{ file: 'chapter1.txt', line: 2, severity: 'warning', code: 'ORPHAN_SCENE', message: 'orphan' }],
+    scenes: ['chapter1.txt', 'start.txt'], assets: { figure: ['soyo.png', 'other.png'], background: ['night_sky.jpg'], bgm: ['after_school.wav'], vocal: ['V3.ogg'] }, assetMtimes: { 'figure/soyo.png': 't2' }, diagnostics: [{ file: 'chapter1.txt', line: 2, severity: 'warning', code: 'ORPHAN_SCENE', message: 'orphan' }],
     diagnosticsTruncated: 0, summary: { files: 1, errors: 0, warnings: 1 }, preview: 'http://127.0.0.1:7904/', updatedAt: null,
   };
   const outline = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'outline' });
   assert.match(outline, /编辑大纲/);
-  for (const text of ['故事前提', '设定笔记', '添加人物', '添加章节', 'figure\/soyo\.png', '去天台', '— 去向 —', '<option value="ch2" selected="">ch2</option>']) assert.match(outline, new RegExp(text), text);
-  assert.match(outline, /<datalist id="webgal-figures"><option value="figure\/soyo\.png"><\/option><option value="figure\/other\.png"><\/option><\/datalist>/, 'figure/ files feed the 立绘 dropdown');
-  assert.match(outline, /list="webgal-figures"[^>]*value="figure\/soyo\.png"/, 'and the field still accepts a hand-typed value');
-  assert.match(outline, /定位<\/span><input[^>]*value="主角"/, 'role gets its own full-width row');
-  assert.match(outline, /简介<\/span><textarea/, 'chapter summary textarea carries a label');
+  for (const text of ['作品信息', '故事前提', '设定笔记', '添加人物', '添加章节', '去天台', '— 去向 —', '<option value="ch2" selected="">ch2</option>']) assert.match(outline, new RegExp(text), text);
+  // 人物子卡片：次级底 + 细边框；头部 = 名字回显 + #序号 + 删除整个人物；主体左 48×48 立绘预览（棋盘底纹、预览地址带版本），右两行字段
+  assert.match(outline, /<div data-character="soyo" style="background:var\(--wg-row\);border:1px solid var\(--wg-border\);border-radius:10px;padding:8px;min-width:0">/, 'each character is its own bordered sub-card on the secondary surface');
+  assert.match(outline, /<strong style="[^"]*">祥子<\/strong><span style="[^"]*">#1<\/span><button type="button" title="删除人物"/, 'the card header shows the name echo, the index and a single delete-character button at the right edge');
+  assert.match(outline, /<img src="http:\/\/127\.0\.0\.1:7904\/game\/figure\/soyo\.png\?v=t2" alt="" title="figure\/soyo\.png" style="width:48px;height:48px;border-radius:8px;[^"]*conic-gradient/, 'a 48×48 checker-backed portrait preview, versioned by mtime');
+  assert.match(outline, /名字<\/span><input/, 'name field');
+  assert.match(outline, /id<\/span><input[^>]*style="[^"]*font-family:ui-monospace[^"]*"/, 'id is a narrow monospace field');
+  assert.match(outline, /<select style="[^"]*font-family:ui-monospace[^"]*" aria-label="立绘"><option value="">— 无立绘 —<\/option><option value="figure\/soyo\.png" selected="">soyo\.png<\/option><option value="figure\/other\.png">other\.png<\/option><\/select>/, 'figure is a dropdown of the existing figure/ files (option text is the bare file name; the current value is the selected option)');
+  assert.match(outline, /定位<\/span><input[^>]*value="主角"/, 'role gets its own full-width row under the first line');
+  // 原值不在资源列表里 → 作为「自定义」项保留，不丢数据
+  const custom = renderLoaded(RUNNING, { 0: { status: RUNNING, path: '.webgal-status.json' }, 2: 'outline' });
+  assert.match(custom, /<option value="missing\.png" selected="">missing\.png · 自定义<\/option>/, 'a figure value that is not an existing file survives as a custom option');
+  // 章节子卡片：头部 #1 标题回显 + 等宽场景文件标签 + ↑ ↓ / 折叠 / 删除；主体一行 标题 / id / 场景文件（datalist 联想工程已有 .txt），简介，分支组
+  assert.match(outline, /<div data-chapter="ch1" style="background:var\(--wg-row\);border:1px solid var\(--wg-border\);border-radius:10px;padding:8px;min-width:0">/, 'each chapter is a bordered sub-card');
+  assert.match(outline, /#1<\/span><strong style="[^"]*">放学后<\/strong><code style="[^"]*">chapter1\.txt<\/code>/, 'the chapter header echoes the title next to a monospace scene tag');
+  assert.match(outline, /title="上移"[^>]*disabled=""/, 'the first chapter cannot move up');
+  assert.match(outline, /title="下移"[^>]*><svg/, 'chapters can be reordered');
+  assert.match(outline, /title="折叠本章" aria-label="折叠本章" aria-expanded="true"/, 'chapters start expanded and can be collapsed');
+  assert.match(outline, /title="全部折叠"/, 'the chapters card offers collapse-all');
+  assert.match(outline, /<datalist id="webgal-scenes"><option value="chapter1\.txt"><\/option><option value="start\.txt"><\/option><\/datalist>/, 'scene files feed the 场景文件 suggestions');
+  assert.match(outline, /<input[^>]*list="webgal-scenes"[^>]*value="chapter1\.txt"/, 'the scene field keeps its typed value and gets suggestions');
+  assert.match(outline, /简介<\/span><textarea[^>]*rows="2"/, 'chapter summary textarea is a compact 2 rows with a label');
+  assert.match(outline, /placeholder="选项文案"[^>]*value="去天台"/, 'branch option text sits on one row');
+  assert.match(outline, /<div style="border-top:1px solid var\(--wg-border\);padding-top:6px;margin-top:2px"><div style="[^"]*">分支<\/div>/, 'branches are grouped under a faint divider');
   assert.match(outline, /position:sticky/, 'the back / cancel / save bar sticks');
   assert.doesNotMatch(outline, /启动预览|停止预览|诊断 · |资源/, 'secondary views hide preview, diagnostics and assets');
 

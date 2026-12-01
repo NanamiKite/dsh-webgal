@@ -47,7 +47,6 @@ window.__ModuleLoader__.load({
     const EDITOR_TEXT = { fontFamily: MONO, fontSize: 12, lineHeight: `${LINE_HEIGHT}px`, letterSpacing: '0', fontVariantLigatures: 'none', tabSize: 2, boxSizing: 'border-box' };
     const ASSET_KINDS = ['background', 'figure', 'bgm', 'vocal'];
     const ACCEPT = { background: '.png,.jpg,.jpeg,.webp', figure: '.png,.jpg,.jpeg,.webp', bgm: '.mp3,.ogg,.wav', vocal: '.mp3,.ogg,.wav' };
-    const FIGURE_LIST_ID = 'webgal-figures';
 
     const STRINGS = {
       zh: {
@@ -71,11 +70,12 @@ window.__ModuleLoader__.load({
         lines: (n) => `${n} 行`, emptyScene: '空',
         editOutline: '编辑大纲', back: '返回',
         noticeFail: '操作失败：', dismiss: '关闭',
-        storyTitle: '标题', premise: '故事前提', notes: '设定笔记',
-        id: 'id', name: '名字', role: '定位', figure: '立绘', figureHint: 'figure/ 下的文件，可留空或手填', title: '标题', summary: '简介', sceneFile: '场景文件',
-        addCharacter: '添加人物', addChapter: '添加章节', remove: '删除', addBranch: '添加分支', target: '去向',
+        workInfo: '作品信息', storyTitle: '标题', premise: '故事前提', notes: '设定笔记',
+        id: 'id', name: '名字', role: '定位', figure: '立绘', figureNone: '— 无立绘 —', customOption: '自定义', noFigure: '无立绘', title: '标题', summary: '简介', sceneFile: '场景文件',
+        addCharacter: '添加人物', addChapter: '添加章节', remove: '删除', addBranch: '添加分支', target: '去向', branchLabel: '选项文案',
+        moveUp: '上移', moveDown: '下移', collapseChapter: '折叠本章', expandChapter: '展开本章', collapseAll: '全部折叠', expandAll: '全部展开',
         save: '保存', cancel: '取消', unsaved: '有未保存的修改',
-        deleteChapter: '删除章节',
+        deleteChapter: '删除章节', deleteCharacter: '删除人物',
         scriptEditor: '脚本编辑', preview: '预览', help: '语法速查', collapse: '收起',
         showStage: '显示舞台', hideStage: '收起舞台', stageLabel: (line) => `第 ${line} 行的舞台`, noBackground: '无背景',
         missingAsset: (file) => `缺图 ${file}`, jumpTo: (target) => `跳到 ${target}`, noTarget: '未指定去向',
@@ -134,11 +134,12 @@ window.__ModuleLoader__.load({
         lines: (n) => `${n} lines`, emptyScene: 'empty',
         editOutline: 'Edit outline', back: 'Back',
         noticeFail: 'Operation failed: ', dismiss: 'Dismiss',
-        storyTitle: 'Title', premise: 'Premise', notes: 'Notes',
-        id: 'id', name: 'Name', role: 'Role', figure: 'Figure', figureHint: 'A file under figure/; may be empty or typed by hand', title: 'Title', summary: 'Summary', sceneFile: 'Scene file',
-        addCharacter: 'Add character', addChapter: 'Add chapter', remove: 'Remove', addBranch: 'Add branch', target: 'To',
+        workInfo: 'Work info', storyTitle: 'Title', premise: 'Premise', notes: 'Notes',
+        id: 'id', name: 'Name', role: 'Role', figure: 'Figure', figureNone: '— No figure —', customOption: 'custom', noFigure: 'No figure', title: 'Title', summary: 'Summary', sceneFile: 'Scene file',
+        addCharacter: 'Add character', addChapter: 'Add chapter', remove: 'Remove', addBranch: 'Add branch', target: 'To', branchLabel: 'Option text',
+        moveUp: 'Move up', moveDown: 'Move down', collapseChapter: 'Collapse chapter', expandChapter: 'Expand chapter', collapseAll: 'Collapse all', expandAll: 'Expand all',
         save: 'Save', cancel: 'Cancel', unsaved: 'Unsaved changes',
-        deleteChapter: 'Delete chapter',
+        deleteChapter: 'Delete chapter', deleteCharacter: 'Delete character',
         scriptEditor: 'Script editor', preview: 'Preview', help: 'Syntax cheat sheet', collapse: 'Collapse',
         showStage: 'Show stage', hideStage: 'Hide stage', stageLabel: (line) => `Stage at line ${line}`, noBackground: 'No background',
         missingAsset: (file) => `Missing ${file}`, jumpTo: (target) => `Go to ${target}`, noTarget: 'No target',
@@ -581,11 +582,11 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
     }
 
     /** 28×28 工具钮，与宿主侧栏页面的工具钮一致；tone="danger" 时平时淡灰、hover 变红（删除）。 */
-    function IconButton({ label, onClick, disabled, tone, className, style: extra, children }) {
+    function IconButton({ label, onClick, disabled, tone, className, style: extra, expanded, children }) {
       const [hover, setHover] = useState(false);
       const danger = tone === 'danger';
       return React.createElement('button', {
-        type: 'button', title: label, 'aria-label': label, onClick, disabled, className,
+        type: 'button', title: label, 'aria-label': label, ...(expanded === undefined ? {} : { 'aria-expanded': expanded }), onClick, disabled, className,
         onMouseEnter: () => setHover(true), onMouseLeave: () => setHover(false),
         style: { ...ICON_BUTTON, cursor: disabled ? 'default' : 'pointer', background: hover && !disabled ? T.hover : 'transparent', color: danger ? (hover ? T.danger : T.label3) : 'inherit', opacity: disabled ? 0.6 : 1, transition: 'color .12s', ...extra },
       }, children);
@@ -611,6 +612,7 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
       back: icon('M10 3 5 8l5 5'),
       forward: icon('M6 3l5 5-5 5'),
       up: icon('M4 10l4-4 4 4'),
+      down: icon('M4 6l4 4 4-4'),
       help: icon('M6 6a2 2 0 1 1 3 1.7c-.6.4-1 .8-1 1.5M8 11.6v.2'),
       stage: icon('M2.5 3.5h11v7h-11zM5 13h6'),
       check: icon('M3 8.5l3 3 7-7', small),
@@ -817,11 +819,14 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
         React.createElement(IconButton, { label: t.dismiss, onClick: onDismiss }, ICONS.close));
     }
 
+    /** 紧凑的多行文本：默认 2 行，随内容微增到 maxHeight 后内部滚动（field-sizing 不支持时退回手动拉伸）。 */
+    const AREA_COMPACT = { minHeight: 44, maxHeight: 180, overflowY: 'auto', fieldSizing: 'content' };
+    /** 表单字段：标签在上、控件在下。多行文本默认 2 行，随内容微增（AREA_COMPACT），去掉过大的底部留白。 */
     function Field({ label, value, onChange, placeholder, multiline, rows }) {
-      const props = { value: value ?? '', placeholder, onChange: (e) => onChange(e.target.value), 'aria-label': label, style: multiline ? { ...style.textarea, minHeight: 56 } : style.field };
+      const props = { value: value ?? '', placeholder, onChange: (e) => onChange(e.target.value), 'aria-label': label, style: multiline ? { ...style.textarea, ...AREA_COMPACT } : style.field };
       return React.createElement('label', { style: { display: 'block', marginBottom: 8, minWidth: 0 } },
         React.createElement('div', { style: { ...style.label, marginBottom: 2 } }, label),
-        multiline ? React.createElement('textarea', { ...props, rows: rows ?? 3 }) : React.createElement('input', { ...props, type: 'text' }));
+        multiline ? React.createElement('textarea', { ...props, rows: rows ?? 2 }) : React.createElement('input', { ...props, type: 'text' }));
     }
 
     /** 没有工程：直接在工作区里创建一个（/webgal init），不用找 Agent。 */
@@ -1019,7 +1024,13 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
     }
 
     /** 大纲编辑：整个 story 作为一次 patch 提交（数组整体替换，与 webgal_story 的语义一致）。 */
-    function OutlineEditor({ t, story, figures, busy, notice, seed, onDismiss, onSave, onClose }) {
+    /** 内嵌子卡片：人物与章节各一张——次级底色 + 1px 细边框 + 圆角，条目之间有清晰边界。 */
+    const SUBCARD = { background: T.row, border: `1px solid ${T.border}`, borderRadius: 10, padding: 8, minWidth: 0 };
+    const SCENE_LIST_ID = 'webgal-scenes';
+    const AVATAR = { width: 48, height: 48, borderRadius: 8, ...CHECKER, flex: 'none' };
+    const NARROW_ID = '0 0 92px';
+
+    function OutlineEditor({ t, story, figures, scenes, baseUrl, mtimes, busy, notice, seed, onDismiss, onSave, onClose }) {
       // seed.addChapter（总览「新建章节」）：草稿末尾追加一章，标题框自动聚焦——保存才落盘，取消就丢弃
       const seeded = seed?.addChapter ? { id: `chapter${(story.chapters?.length ?? 0) + 1}`, title: '', scene: '', summary: '', branches: [] } : null;
       // seed.addCharacter（总览「添加人物」）：追加一条空人物并聚焦；seed.characterId（点人物行）：滚到已有条目，不抢输入焦点
@@ -1033,11 +1044,10 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
       const patchItem = (list, index, patch) => list.map((item, i) => (i === index ? { ...item, ...patch } : item));
       const removeItem = (list, index) => list.filter((_, i) => i !== index);
       // 字段单元：标签在上、控件在下；flex 为数字时按比例分宽，字符串原样作为 flex 值；minWidth 0 让窄栏里也能收缩不溢出
-      const cell = (label, control, flex = 1, marginTop = 0) => React.createElement('label', { style: { display: 'flex', flexDirection: 'column', gap: 2, flex: typeof flex === 'number' ? `${flex} 1 0` : flex, minWidth: 0, marginTop } },
+      const cell = (label, control, flex = 1) => React.createElement('label', { style: { display: 'flex', flexDirection: 'column', gap: 2, flex: typeof flex === 'number' ? `${flex} 1 0` : flex, minWidth: 0 } },
         React.createElement('span', { style: style.label }, label), control);
       const input = (value, onChange, placeholder, extra = {}) => React.createElement('input', { style: style.field, value: value ?? '', placeholder, onChange: (e) => onChange(e.target.value), ...extra });
-      const divider = (index) => (index > 0 ? { borderTop: `1px solid ${T.border}` } : {});
-      const trash = (label, onClick) => React.createElement(IconButton, { label, tone: 'danger', onClick, style: { alignSelf: 'flex-end' } }, ICONS.trash);
+      const idInput = (value, onChange, extra = {}) => input(value, onChange, undefined, { style: { ...style.field, fontFamily: MONO }, ...extra });
       const save = () => onSave({
         title: draft.title, premise: draft.premise, notes: draft.notes,
         characters: draft.characters.map(({ id, name, role, figure }) => ({ id, ...(name ? { name } : {}), ...(role ? { role } : {}), ...(figure ? { figure } : {}) })),
@@ -1047,18 +1057,49 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
       // 人物表单的挂载点：seed 指定的条目滚进视野（已有条目不抢输入焦点，用户只是想看它）
       const focusRef = useRef(null);
       useEffect(() => { focusRef.current?.scrollIntoView?.({ block: 'center' }); }, []); // eslint-disable-line react-hooks/exhaustive-deps -- 只在打开时跑
+      // 章节折叠：按下标记，默认全部展开（新追加的章节自然展开）；调序时下标跟着换位
+      const [collapsed, setCollapsed] = useState(() => new Set());
+      const toggleCollapsed = (i) => setCollapsed((cur) => { const next = new Set(cur); if (next.has(i)) next.delete(i); else next.add(i); return next; });
+      const allCollapsed = draft.chapters.length > 0 && draft.chapters.every((_, i) => collapsed.has(i));
+      const toggleAll = () => setCollapsed(allCollapsed ? new Set() : new Set(draft.chapters.map((_, i) => i)));
+      const moveChapter = (i, delta) => {
+        const j = i + delta;
+        if (j < 0 || j >= draft.chapters.length) return;
+        setDraft((d) => { const next = [...d.chapters]; [next[i], next[j]] = [next[j], next[i]]; return { ...d, chapters: next }; });
+        setCollapsed((cur) => { const next = new Set(cur); const a = cur.has(i); const b = cur.has(j); next.delete(i); next.delete(j); if (a) next.add(j); if (b) next.add(i); return next; });
+      };
 
-      // 人物两行：id / 名字 / 立绘（figure/ 下拉的 datalist，可留空可手填），定位独占第二行
+      // 人物子卡片：头部 = 名字回显 + 序号 + 删除整个人物；主体 = 左 48×48 立绘预览，右两行字段（名字 / id / 立绘下拉，定位全宽）
+      const figureOptions = figures.map((f) => `figure/${f}`);
+      const figureFiles = new Set(figures);
       const characterRows = draft.characters.map((c, i) => {
         const patch = (p) => set('characters', patchItem(draft.characters, i, p));
-        return React.createElement('div', { key: i, ref: i === focusCharacter ? focusRef : undefined, style: { padding: '8px 0', ...divider(i) } },
-          React.createElement('div', { style: { ...style.row, gap: 8, alignItems: 'flex-end' } },
-            cell(t.id, input(c.id, (v) => patch({ id: v }), undefined, seededCharacter && i === focusCharacter ? { autoFocus: true } : {}), 1),
-            cell(t.name, input(c.name, (v) => patch({ name: v })), 1),
-            cell(t.figure, input(c.figure, (v) => patch({ figure: v }), t.figureHint, { list: FIGURE_LIST_ID }), 1.2),
-            trash(t.remove, () => set('characters', removeItem(draft.characters, i)))),
-          React.createElement('div', { style: { display: 'flex' } }, cell(t.role, input(c.role, (v) => patch({ role: v })), 1, 6)));
+        // 下拉只列工程里已有的 figure 资源；原值能归一到其中之一就显示那一项，否则作为「自定义」项保留，数据不丢
+        const rel = c.figure ? figureRel(c.figure) : null;
+        const custom = c.figure && !figureOptions.includes(rel) ? c.figure : null;
+        const selectValue = custom ?? rel ?? '';
+        const thumbUrl = rel && figureFiles.has(rel.slice('figure/'.length)) ? assetUrl(baseUrl, rel, mtimes?.[rel]) : null;
+        return React.createElement('div', { key: i, ref: i === focusCharacter ? focusRef : undefined, 'data-character': c.id, style: SUBCARD },
+          React.createElement('div', { style: { ...style.row, gap: 6 } },
+            React.createElement('strong', { style: { flex: 1, minWidth: 0, fontSize: 12, ...style.ellipsis } }, c.name || c.id || `${t.characters} ${i + 1}`),
+            React.createElement('span', { style: { ...style.muted, fontSize: 11, fontFamily: MONO, flex: 'none' } }, `#${i + 1}`),
+            React.createElement(IconButton, { label: t.deleteCharacter, tone: 'danger', onClick: () => set('characters', removeItem(draft.characters, i)) }, ICONS.trash)),
+          React.createElement('div', { style: { display: 'flex', gap: 10, alignItems: 'flex-start', marginTop: 8 } },
+            thumbUrl
+              ? React.createElement('img', { src: thumbUrl, alt: '', title: rel, style: { ...AVATAR, objectFit: 'cover' }, onError: (e) => { e.currentTarget.style.visibility = 'hidden'; } })
+              : React.createElement('span', { role: 'img', 'aria-label': t.noFigure, title: t.noFigure, style: { ...AVATAR, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: T.label3 } }, ICONS.image),
+            React.createElement('div', { style: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 } },
+              React.createElement('div', { style: style.row },
+                cell(t.name, input(c.name, (v) => patch({ name: v })), 2),
+                cell(t.id, idInput(c.id, (v) => patch({ id: v }), seededCharacter && i === focusCharacter ? { autoFocus: true } : {}), NARROW_ID),
+                cell(t.figure, React.createElement('select', { style: { ...style.field, fontFamily: MONO }, value: selectValue, 'aria-label': t.figure, onChange: (e) => patch({ figure: e.target.value }) },
+                  React.createElement('option', { value: '' }, t.figureNone),
+                  custom && React.createElement('option', { value: custom }, `${custom} · ${t.customOption}`),
+                  figureOptions.map((o) => React.createElement('option', { key: o, value: o }, o.slice('figure/'.length)))), 1.3)),
+              cell(t.role, input(c.role, (v) => patch({ role: v })), 1))));
       });
+
+      // 章节子卡片：头部 = #序号 标题回显 + 等宽场景文件标签 + ↑ ↓ / 折叠 / 删除；主体 = 标题 / id / 场景文件一行，简介，分支组
       const chapterRows = draft.chapters.map((ch, i) => {
         const others = draft.chapters.filter((_, j) => j !== i);
         const patchChapter = (patch) => set('chapters', patchItem(draft.chapters, i, patch));
@@ -1067,24 +1108,37 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
           const gone = ch.id;
           setDraft((d) => ({ ...d, chapters: removeItem(d.chapters, i).map((c) => ({ ...c, branches: (c.branches ?? []).filter((b) => b.to !== gone) })) }));
         };
-        const branchRows = (ch.branches ?? []).map((b, j) => React.createElement('div', { key: j, style: { ...style.row, gap: 6, marginTop: 6, alignItems: 'flex-end' } },
-          cell(`${t.branch} ${j + 1}`, input(b.label, (v) => patchChapter({ branches: patchItem(ch.branches, j, { label: v }) }), t.name), 1),
-          React.createElement('span', { style: { ...style.muted, paddingBottom: 6, flex: 'none' } }, '→'),
-          cell(t.target, React.createElement('select', { style: style.field, value: b.to ?? '', 'aria-label': t.target, onChange: (e) => patchChapter({ branches: patchItem(ch.branches, j, { to: e.target.value }) }) },
+        const open = !collapsed.has(i);
+        const last = draft.chapters.length - 1;
+        const branchRows = (ch.branches ?? []).map((b, j) => React.createElement('div', { key: j, style: { ...style.row, gap: 6, marginTop: j === 0 ? 0 : 6 } },
+          React.createElement('input', { style: style.field, value: b.label ?? '', placeholder: t.branchLabel, 'aria-label': t.branchLabel, onChange: (e) => patchChapter({ branches: patchItem(ch.branches, j, { label: e.target.value }) }) }),
+          React.createElement('span', { style: { color: T.label3, flex: 'none' }, 'aria-hidden': true }, '→'),
+          React.createElement('select', { style: style.field, value: b.to ?? '', 'aria-label': t.target, onChange: (e) => patchChapter({ branches: patchItem(ch.branches, j, { to: e.target.value }) }) },
             React.createElement('option', { value: '' }, `— ${t.target} —`),
-            others.map((o) => React.createElement('option', { key: o.id, value: o.id }, o.title || o.id))), 1),
-          trash(t.remove, () => patchChapter({ branches: removeItem(ch.branches, j) }))));
+            others.map((o) => React.createElement('option', { key: o.id, value: o.id }, o.title || o.id))),
+          React.createElement(IconButton, { label: t.remove, tone: 'danger', onClick: () => patchChapter({ branches: removeItem(ch.branches, j) }) }, ICONS.trash)));
         const addBranch = React.createElement('div', { style: { marginTop: 6 } },
           React.createElement(Button, { onClick: () => patchChapter({ branches: [...(ch.branches ?? []), { label: '', to: '' }] }) }, ICONS.plus, ' ', t.addBranch));
-        return React.createElement('div', { key: i, style: { padding: '8px 0', ...divider(i) } },
-          React.createElement('div', { style: { ...style.row, gap: 8, alignItems: 'flex-end' } },
-            cell(t.id, input(ch.id, (v) => patchChapter({ id: v })), 1),
-            cell(t.title, input(ch.title, (v) => patchChapter({ title: v }), undefined, seeded && i === (story.chapters?.length ?? 0) ? { autoFocus: true } : {}), 2),
-            trash(t.deleteChapter, removeChapter)),
-          React.createElement('div', { style: { display: 'flex' } }, cell(t.sceneFile, input(ch.scene, (v) => patchChapter({ scene: v }), `${slug(ch.id)}.txt`), 1, 6)),
-          cell(t.summary, React.createElement('textarea', { style: { ...style.textarea, minHeight: 44 }, rows: 2, value: ch.summary ?? '', onChange: (e) => patchChapter({ summary: e.target.value }) }), '0 0 100%', 6),
-          ...branchRows,
-          addBranch);
+        return React.createElement('div', { key: i, 'data-chapter': ch.id, style: SUBCARD },
+          React.createElement('div', { style: style.row },
+            React.createElement('span', { style: { flex: 1, minWidth: 0, ...style.row } },
+              React.createElement('span', { style: { color: T.label3, fontFamily: MONO, fontSize: 11, flex: 'none' } }, `#${i + 1}`),
+              React.createElement('strong', { style: { fontSize: 12, ...style.ellipsis } }, ch.title || ch.id || `${t.chapters} ${i + 1}`),
+              React.createElement('code', { style: { ...style.code, ...style.ellipsis, fontFamily: MONO, fontSize: 10.5, color: T.label3, flex: '0 1 auto', maxWidth: '46%' } }, ch.scene || `${slug(ch.id)}.txt`)),
+            React.createElement(IconButton, { label: t.moveUp, disabled: i === 0, onClick: () => moveChapter(i, -1) }, ICONS.up),
+            React.createElement(IconButton, { label: t.moveDown, disabled: i === last, onClick: () => moveChapter(i, 1) }, ICONS.down),
+            React.createElement(IconButton, { label: open ? t.collapseChapter : t.expandChapter, expanded: open, onClick: () => toggleCollapsed(i) }, open ? ICONS.up : ICONS.down),
+            React.createElement(IconButton, { label: t.deleteChapter, tone: 'danger', onClick: removeChapter }, ICONS.trash)),
+          open && React.createElement('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 } },
+            React.createElement('div', { style: style.row },
+              cell(t.title, input(ch.title, (v) => patchChapter({ title: v }), undefined, seeded && i === (story.chapters?.length ?? 0) ? { autoFocus: true } : {}), 2),
+              cell(t.id, idInput(ch.id, (v) => patchChapter({ id: v })), NARROW_ID),
+              cell(t.sceneFile, input(ch.scene, (v) => patchChapter({ scene: v }), `${slug(ch.id)}.txt`, { list: SCENE_LIST_ID }), 1.3)),
+            cell(t.summary, React.createElement('textarea', { style: { ...style.textarea, ...AREA_COMPACT }, rows: 2, value: ch.summary ?? '', onChange: (e) => patchChapter({ summary: e.target.value }) }), 1),
+            React.createElement('div', { style: { borderTop: `1px solid ${T.border}`, paddingTop: 6, marginTop: 2 } },
+              React.createElement('div', { style: { ...style.label, marginBottom: 4 } }, t.branch),
+              React.createElement('div', { style: { display: 'flex', flexDirection: 'column' } }, ...branchRows),
+              addBranch)));
       });
       const addCharacter = React.createElement(Button, { onClick: () => set('characters', [...draft.characters, { id: `char${draft.characters.length + 1}`, name: '', role: '', figure: '' }]) }, ICONS.plus, ' ', t.addCharacter);
       const addChapter = React.createElement(Button, { onClick: () => set('chapters', [...draft.chapters, { id: `chapter${draft.chapters.length + 1}`, title: '', scene: '', summary: '', branches: [] }]) }, ICONS.plus, ' ', t.addChapter);
@@ -1096,13 +1150,17 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
           React.createElement(Button, { onClick: onClose }, t.cancel),
           React.createElement(Button, { primary: true, disabled: busy, onClick: save }, t.save)),
         React.createElement(ErrorBanner, { notice, t, onDismiss }),
-        React.createElement('datalist', { id: FIGURE_LIST_ID }, figures.map((f) => React.createElement('option', { key: f, value: `figure/${f}` }))),
-        React.createElement(Card, { title: t.storyTitle },
+        React.createElement('datalist', { id: SCENE_LIST_ID }, scenes.map((s) => React.createElement('option', { key: s, value: s }))),
+        React.createElement(Card, { title: t.workInfo },
           React.createElement(Field, { label: t.storyTitle, value: draft.title, onChange: (v) => set('title', v) }),
           React.createElement(Field, { label: t.premise, value: draft.premise, onChange: (v) => set('premise', v), multiline: true }),
-          React.createElement(Field, { label: t.notes, value: draft.notes, onChange: (v) => set('notes', v), multiline: true, rows: 4 })),
-        React.createElement(Card, { title: `${t.characters} · ${draft.characters.length}`, actions: addCharacter }, characterRows),
-        React.createElement(Card, { title: `${t.chapters} · ${draft.chapters.length}`, actions: addChapter }, chapterRows));
+          React.createElement(Field, { label: t.notes, value: draft.notes, onChange: (v) => set('notes', v), multiline: true })),
+        React.createElement(Card, { title: `${t.characters} · ${draft.characters.length}`, actions: addCharacter },
+          React.createElement('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } }, characterRows)),
+        React.createElement(Card, { title: `${t.chapters} · ${draft.chapters.length}`, actions: React.createElement('span', { style: style.row },
+            draft.chapters.length > 0 && React.createElement(IconButton, { label: allCollapsed ? t.expandAll : t.collapseAll, onClick: toggleAll }, allCollapsed ? ICONS.down : ICONS.up),
+            addChapter) },
+          React.createElement('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } }, chapterRows)));
     }
 
     /** 浮层里的一个选项：整行可点，hover 浅灰底。 */
@@ -2360,7 +2418,7 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
               }),
               onClose: () => switchTab('overview') })
           : view === 'outline'
-            ? React.createElement(OutlineEditor, { key: outlineKey, t, story, figures: assetFiles('figure'), busy, notice, seed: outlineSeed, onDismiss: () => setNotice(null), onClose: () => switchTab('overview'),
+            ? React.createElement(OutlineEditor, { key: outlineKey, t, story, figures: assetFiles('figure'), scenes: s.scenes ?? [], baseUrl: s.preview, mtimes: s.assetMtimes, busy, notice, seed: outlineSeed, onDismiss: () => setNotice(null), onClose: () => switchTab('overview'),
                 onSave: (patch, expectedHash) => guarded(async () => { await bridge.run({ a: 'story', dir, patch, expectedHash }); setView('overview'); await load(true); }) })
             : null;
 
