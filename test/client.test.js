@@ -288,16 +288,26 @@ test('asset reference sites jump to the scene line, unused assets get a cleanup 
   assert.match(src, /onJump: jumpToRef, onPlay: \(scene\) => playFrom\(scene, 1\)/, 'lanes / capsules reuse the reference-site jump; the node ▶ plays the scene from line 1 (starts the preview when needed)');
   assert.match(src, /el\.scrollTop = Math\.max\(0, 10 \+ \(line - 1\) \* LINE_HEIGHT - \(el\.clientHeight - LINE_HEIGHT\) \/ 2\);/, 'jumpTo centres the target line in the viewport');
   assert.match(src, /await bridge\.run\(\{ a: 'asset', dir, cleanup: rels \}\)/, 'cleanup goes through the command channel as one batch');
-  // 交互静态守卫：按下时不捕获指针、不 preventDefault；5px 阈值后才进入拖拽态并捕获；拖过的手势其 pointerup 不激活节点，下一次按下复位；
-  // 节点在 pointerup 上激活（不依赖 click）；▶ 按钮 stopPropagation；Ctrl + 滚轮用原生非被动监听（React onWheel 是被动的）
-  assert.match(src, /const DRAG_THRESHOLD = 5;/, 'the drag threshold is 5px');
-  assert.match(src, /if \(!d\.moved && Math\.hypot\(dx, dy\) < DRAG_THRESHOLD\) return;/, 'a drag starts only past the threshold');
+  // 交互静态守卫：非左键 / data-no-pan 控件上不开始手势；按下时只记起点、不捕获、不 preventDefault；6px 死区后才进入拖拽态并在常驻容器上捕获；
+  // 结束统一走 finishDrag（视口 pointerup + window 的 pointerup / mouseup / pointercancel / blur），move 阶段 buttons === 0 自愈；
+  // 节点在 pointerup 上激活（不依赖 click）；▶ 按钮是控件：data-no-pan 且 pointerdown / mousedown / click / pointerup 都不冒泡；Ctrl + 滚轮用原生非被动监听
+  assert.match(src, /const DRAG_THRESHOLD = 6;/, 'the drag dead zone is 6px');
+  assert.match(src, /if \(!d\.moved && Math\.hypot\(dx, dy\) < DRAG_THRESHOLD\) return;/, 'pending gestures never update the translate inside the dead zone');
   assert.match(src, /if \(!d\.moved\) \{ d\.moved = true; movedRef\.current = true; setDragging\(true\); interactedRef\.current = true; d\.el\.setPointerCapture\?\.\(d\.id\); \}/, 'pointer capture starts only once the drag is real');
+  assert.match(src, /dragRef\.current = \{ x: e\.clientX, y: e\.clientY, ox: viewRef\.current\.x, oy: viewRef\.current\.y, moved: false, id: e\.pointerId, el: e\.currentTarget \};/, 'capture is bound to the persistent viewport (e.currentTarget), never to e.target');
+  assert.doesNotMatch(src, /setPointerCapture\([^)]*e\.target/, 'capture is never bound to the event target');
   assert.doesNotMatch(src, /const onPointerDown = \(e\) => \{[^}]*?e\.preventDefault\(/, 'pointerdown never prevents default (that would eat the activation)');
+  assert.match(src, /if \(e\.button !== 0 \|\| e\.target\?\.closest\?\.\('\[data-no-pan="true"\]'\)\) return;/, 'non-left buttons and data-no-pan controls never start a gesture');
+  assert.match(src, /if \(e\.buttons === 0\) \{ finishDrag\(e\); return; \}/, 'a move with no button pressed ends the gesture instead of becoming a phantom drag');
+  assert.match(src, /const events = \['pointerup', 'mouseup', 'pointercancel', 'blur'\];\s*for \(const type of events\) window\.addEventListener\(type, end\);/, 'window-level release hooks cover pointerup / mouseup / pointercancel / blur');
+  assert.match(src, /releaseRef\.current = \(\) => \{ for \(const type of events\) window\.removeEventListener\(type, end\); \};/, 'and unbind themselves');
+  assert.match(src, /releaseCapture\(d\?\.id \?\? e\?\.pointerId\);/, 'capture is released on every gesture end, not only after a real drag');
+  assert.match(src, /if \(el && id !== undefined && el\.hasPointerCapture\?\.\(id\)\) el\.releasePointerCapture\(id\);/, 'release is guarded by hasPointerCapture so stale ids never throw');
   assert.match(src, /onPointerUp: activate\(\(\) => onOpen\(n\.file\)\),/, 'nodes activate on pointerup, gated by movedRef through activate()');
   assert.match(src, /const activate = \(fn\) => \(e\) => \{ if \(e\.button === 0 && !movedRef\.current\) fn\(\); \};/, 'a gesture that dragged never activates what it ends on');
-  assert.match(src, /onPointerUp: \(e\) => \{ e\.stopPropagation\(\); activate\(\(\) => onPlay\(n\.file\)\)\(e\); \}/, 'the hover ▶ stops propagation so the node does not also open');
-  assert.match(src, /movedRef\.current = false;\s*setDragging\(false\);\s*if \(e\.button !== 0\) return;/, 'every pointerdown resets the gesture state, so a lost pointerup cannot lock the nodes');
+  assert.match(src, /'data-no-pan': 'true'[\s\S]{0,200}onPointerDown: \(e\) => e\.stopPropagation\(\), onMouseDown: \(e\) => e\.stopPropagation\(\), onClick: \(e\) => e\.stopPropagation\(\),\s*onPointerUp: \(e\) => \{ e\.stopPropagation\(\); activate\(\(\) => onPlay\(n\.file\)\)\(e\); \}/, 'the hover ▶ is a control: no pan, every pointer / mouse / click event stopped, only the play action fires');
+  assert.match(src, /backgroundPosition: `\$\{view\.x\}px \$\{view\.y\}px`/, 'the dot grid follows the pan so nodes do not slide over a static backdrop');
+  assert.match(html, /data-graph="viewport"[^>]*style="[^"]*background-position:16px 16px;[^"]*cursor:grab/, 'the viewport background position mirrors the <g> translate');
   assert.match(src, /el\.addEventListener\('wheel', onWheel, \{ passive: false \}\);/, 'Ctrl + wheel zoom needs a non-passive listener to preventDefault');
   assert.match(src, /if \(!e\.ctrlKey\) return;/, 'plain wheel events are left to the page');
 });
