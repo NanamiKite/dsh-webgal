@@ -11,8 +11,8 @@
  *
  * 拖进来的素材：先经宿主 ctx.fileUpload.upload 拿到回执，再作为命令附件交给 Host 原样落盘。
  *
- * 横屏：WebGAL 是 16:9。游戏帧始终按 16:9 等比放进可用宽度（不拉伸）；窄栏里用「弹出横屏窗口」
- * 把整个页签浮动成一个横向面板（宿主 sidebarRight.float），容器宽 ≥ 960px 时自动切成左右两栏。
+ * 横屏：WebGAL 是 16:9。游戏帧始终按 16:9 等比放进可用宽度与预览区限高（单栏 clamp(220px, 42vh, 400px)，不拉伸）；
+ * 「弹出独立窗口」把整个页签浮动成一个横向面板（宿主 sidebarRight.float）；预览在跑且容器宽 ≥ 1080px 时总览切成左右两栏。
  *
  * 视觉：画布极浅灰、区块纯白圆角卡片；颜色全部走面板自己的语义变量 --wg-*（THEME_CSS 按明 / 暗各定义一份：浅色映射到宿主
  * --dsw-alias-* token，深色是单独调过的高对比配色），var() 的 fallback 是浅色主题下的设计稿值。深色跟随宿主标记
@@ -33,6 +33,8 @@ window.__ModuleLoader__.load({
     const MAX_SHOWN_DIAGNOSTICS = 50;
     const READ_PAGE_LINES = 2000;
     const WIDE_WIDTH = 960;
+    /** 总览双栏的门槛：预览在跑且容器 ≥ 1080 才分左右两栏（右栏 440~520px 的管理卡片）。 */
+    const TWO_COLUMN_WIDTH = 1080;
     // 脚本编辑器的等宽字体与行高：行号槽和 textarea 必须逐像素一致，否则滚到底会漂
     const LINE_HEIGHT = 20;
     /**
@@ -59,8 +61,7 @@ window.__ModuleLoader__.load({
         characters: '人物', chapters: '章节', otherScenes: '其他场景', assets: '资源', diagnostics: '诊断',
         errors: '个错误', warnings: '个警告',
         startPreview: '启动预览', stopPreview: '停止预览', restartPreview: '重启预览服务', reloadFrame: '重新加载游戏画面',
-        openPreview: '在浏览器打开', popOut: '弹出横屏窗口', dockBack: '停靠回侧栏',
-        narrowHint: '游戏是 16:9 横屏；侧栏太窄时点「弹出横屏窗口」，或用页签条上的全屏按钮。',
+        openPreview: '在浏览器新标签页打开预览', popOut: '弹出独立窗口（横屏面板）', dockBack: '停靠回侧栏',
         error: '错误', warning: '警告',
         more: (n) => `还有 ${n} 条，完整列表见 Agent 输出。`,
         branch: '分支', unwritten: '未写', lastUpdated: '最后更新',
@@ -123,8 +124,7 @@ window.__ModuleLoader__.load({
         characters: 'Characters', chapters: 'Chapters', otherScenes: 'Other scenes', assets: 'Assets', diagnostics: 'Diagnostics',
         errors: 'errors', warnings: 'warnings',
         startPreview: 'Start preview', stopPreview: 'Stop preview', restartPreview: 'Restart preview server', reloadFrame: 'Reload game frame',
-        openPreview: 'Open in browser', popOut: 'Pop out landscape', dockBack: 'Dock back to sidebar',
-        narrowHint: 'The game is 16:9. In a narrow sidebar use "Pop out landscape" or the fullscreen button in the tab strip.',
+        openPreview: 'Open the preview in a new browser tab', popOut: 'Pop out into a floating landscape window', dockBack: 'Dock back to sidebar',
         error: 'error', warning: 'warning',
         more: (n) => `${n} more; see the agent output for the full list.`,
         branch: 'Branch', unwritten: 'unwritten', lastUpdated: 'Updated',
@@ -600,7 +600,7 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
       pause: icon('M5 3.5h2.5v9H5zM8.5 3.5H11v9H8.5z', { fill: 'currentColor' }),
       stop: icon('M4.5 4.5h7v7h-7z', { fill: 'currentColor' }),
       restart: icon('M2.5 8a5.5 5.5 0 1 0 1.6-3.9M4 1.5v3h3'),
-      popOut: icon('M6 2.5H3.5a1 1 0 0 0-1 1V12a1 1 0 0 0 1 1h8.5a1 1 0 0 0 1-1V9.5M9.5 2.5h4v4M13.5 2.5 7.5 8.5'),
+      popOut: icon('M12.5 6.5v-2a1 1 0 0 0-1-1h-8a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h4.5M8.5 8.5h5v4h-5z'),
       dock: icon('M13.5 6V3.5a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h2.5M9 9.5l4.5 4.5M13.5 9.5v4.5H9'),
       external: icon('M6 2.5H3.5a1 1 0 0 0-1 1V12a1 1 0 0 0 1 1h8.5a1 1 0 0 0 1-1V9.5M9 2.5h4.5V7M13.5 2.5 7.5 8.5'),
       close: icon('M4 4l8 8M12 4l-8 8'),
@@ -795,12 +795,17 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
         React.createElement('span', { 'aria-hidden': true, style: { color: T.accent, opacity: 0.4 } }, '→'));
     }
 
-    /** 16:9 游戏帧：宽度跟随容器、不超出视口高度；窄栏里等比缩小，绝不拉伸。 */
-    function GameFrame({ url, reloadKey }) {
-      return React.createElement('iframe', {
-        key: reloadKey, src: url, title: 'WebGAL', allow: 'autoplay',
-        style: { width: '100%', maxWidth: 'calc((100vh - 220px) * 16 / 9)', aspectRatio: '16 / 9', margin: '0 auto', border: 0, borderRadius: 8, display: 'block', background: '#000', colorScheme: 'dark' },
-      });
+    /**
+     * 预览剧场：随主题的剧场衬底包着 16:9 的游戏帧，水平居中。单栏下预览区限高 clamp(220px, 42vh, 400px)——中宽屏不再拉成半屏的巨型块；
+     * 帧宽按「可用宽度」与「限高 × 16/9」取小（宽度上限直接由 vh 算出，不依赖容器查询）；宽屏双栏（tall）改用视口高度上限，画面可以更大。
+     */
+    function GameFrame({ url, reloadKey, tall = false }) {
+      const cap = tall ? 'calc(100vh - 220px)' : 'clamp(220px, 42vh, 400px)';
+      return React.createElement('div', { style: { display: 'flex', justifyContent: 'center', alignItems: 'center', padding: 6, borderRadius: 8, background: T.theatre, maxHeight: cap, overflow: 'hidden' } },
+        React.createElement('iframe', {
+          key: reloadKey, src: url, title: 'WebGAL', allow: 'autoplay',
+          style: { width: '100%', maxWidth: `calc((${cap} - 12px) * 16 / 9)`, aspectRatio: '16 / 9', margin: '0 auto', border: 0, borderRadius: 6, display: 'block', background: '#000', colorScheme: 'dark' },
+        }));
     }
 
     /** 只报告失败；成功不弹横幅——结果直接体现在重读后的列表、胶囊和预览按钮上。 */
@@ -1590,8 +1595,8 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
      * 路线色由 Host 下发（同一套沉稳色板在两种底色上都可辨）。SVG 属性里放不了 var()，所以按 readTheme 的结果选表。
      */
     const GRAPH_COLORS = {
-      light: { canvas: '#F8FAFC', dot: '#CBD5E1', card: '#FFFFFF', border: '#E2E8F0', title: '#1E293B', sub: '#94A3B8', pill: '#F1F5F9', pillText: '#475569', trunk: '#475569', shadow: '#0F172A', backdrop: 'rgba(15, 23, 42, 0.6)' },
-      dark: { canvas: '#0F1115', dot: '#2B3140', card: '#1B1E25', border: '#30363F', title: '#E5E9F0', sub: '#7C8596', pill: '#262B33', pillText: '#A8B1C0', trunk: '#475569', shadow: '#000000', backdrop: 'rgba(0, 0, 0, 0.7)' },
+      light: { canvas: '#F8FAFC', dot: '#CBD5E1', card: '#FFFFFF', border: '#E2E8F0', title: '#1E293B', sub: '#94A3B8', pill: '#F1F5F9', pillText: '#475569', trunk: '#475569', shadow: '#0F172A', backdrop: 'rgba(15, 23, 42, 0.6)', accent: '#0F1115', warn: '#D97706', danger: '#DC2626' },
+      dark: { canvas: '#0F1115', dot: '#2B3140', card: '#1B1E25', border: '#30363F', title: '#E5E9F0', sub: '#7C8596', pill: '#262B33', pillText: '#A8B1C0', trunk: '#475569', shadow: '#000000', backdrop: 'rgba(0, 0, 0, 0.7)', accent: '#F9FAFB', warn: '#F59E0B', danger: '#F25A5A' },
     };
     const graphPalette = (dark) => GRAPH_COLORS[dark ? 'dark' : 'light'];
     const graphDots = (P) => ({ background: `radial-gradient(${P.dot} 0.8px, transparent 0.9px) 0 0 / 12px 12px ${P.canvas}` });
@@ -1714,10 +1719,21 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
         React.createElement('div', { onClick: (e) => e.stopPropagation(), style: { width: '92vw', height: '88vh', display: 'flex', flexDirection: 'column', borderRadius: 14, overflow: 'hidden', boxShadow: '0 24px 64px rgba(15, 23, 42, 0.35)' } }, children));
     }
 
+    let graphSeq = 0;
+    /** 每个画布实例一组独立的 SVG 资源 id：嵌入画布与全屏弹层同时存在时，filter / marker 不会引用到对方（引用隐藏那份会让卡片整个消失）。 */
+    function useGraphId() {
+      const ref = useRef(null);
+      if (ref.current === null) ref.current = `wg${(graphSeq += 1)}`;
+      return ref.current;
+    }
+    /** 量尺寸 / 适应画布要在绘制前完成（否则第一帧是 1:1 的左上角再跳到居中）：服务端渲染没有布局，退回 useEffect。 */
+    const useIsomorphicLayoutEffect = typeof document === 'undefined' ? useEffect : React.useLayoutEffect;
+
     function StoryGraphCanvas({ graph, t, onOpen, onFullscreen, onClose, height = GRAPH_HEIGHT }) {
       const { nodes, width: W, height: H, nodeWidth: NW, nodeHeight: NH } = graph;
       const lanes = graph.lanes ?? [];
       const pad = graph.pad ?? 16;
+      const uid = useGraphId();
       const [view, setView] = useState({ scale: 1, x: pad, y: pad });
       const [size, setSize] = useState({ w: 0, h: 0 });
       const [hover, setHover] = useState(null);
@@ -1733,9 +1749,12 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
       viewRef.current = view;
       const dragRef = useRef(null);
       const suppressRef = useRef(false);
-      const fittedRef = useRef(null);
-      // 量视口（ResizeObserver）：首次拿到尺寸、或图的几何变了才重新「适应画布」；用户漫游中不因为快照刷新被拉回
-      useEffect(() => {
+      // interacted：用户拖过 / 缩过 / 定位过就不再自动适应；layoutKey 变了（图真的变了）才重新接管
+      const interactedRef = useRef(false);
+      const layoutRef = useRef(null);
+      // 量视口（ResizeObserver）：侧栏拖宽、窄 / 双栏切换、全屏弹层都会改变视口尺寸。只要用户没漫游过，每次尺寸变化都重新
+      // 「适应画布」居中——页签在隐藏状态下挂载时量到的是 0，等它可见尺寸到了再算，绝不卡在过期的比例或飘出右边界
+      useIsomorphicLayoutEffect(() => {
         const el = viewportRef.current;
         if (!el || typeof ResizeObserver === 'undefined') return;
         const measure = () => { const rect = el.getBoundingClientRect(); setSize({ w: rect.width, h: rect.height }); };
@@ -1745,9 +1764,12 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
         return () => observer.disconnect();
       }, []);
       const layoutKey = `${nodes.length}/${lanes.length}/${W}x${H}`;
-      useEffect(() => {
-        if (size.w <= 0 || size.h <= 0 || fittedRef.current === layoutKey) return;
-        fittedRef.current = layoutKey;
+      useIsomorphicLayoutEffect(() => {
+        if (size.w <= 0 || size.h <= 0) return;
+        const relaid = layoutRef.current !== layoutKey;
+        if (!relaid && interactedRef.current) return;
+        layoutRef.current = layoutKey;
+        interactedRef.current = false;
         setView(fitView(W, H, size.w, size.h));
       }, [size.w, size.h, layoutKey, W, H]);
       // Ctrl + 滚轮缩放（触控板双指捏合也走 ctrlKey）：React 的 onWheel 是被动监听、preventDefault 无效，必须原生非被动挂；普通滚轮不拦
@@ -1757,6 +1779,7 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
         const onWheel = (e) => {
           if (!e.ctrlKey) return;
           e.preventDefault();
+          interactedRef.current = true;
           const rect = el.getBoundingClientRect();
           setView((v) => zoomView(v, Math.exp(-e.deltaY * 0.0025), e.clientX - rect.left, e.clientY - rect.top));
         };
@@ -1765,8 +1788,8 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
       }, []);
       const onPointerDown = (e) => {
         if (e.button !== 0) return;
-        e.currentTarget.setPointerCapture?.(e.pointerId);
-        dragRef.current = { x: e.clientX, y: e.clientY, ox: viewRef.current.x, oy: viewRef.current.y, moved: false };
+        // 按下时不捕获指针：捕获会把随后的 click 重定向到视口，节点就点不开了；越过阈值真正开始拖动时再捕获
+        dragRef.current = { x: e.clientX, y: e.clientY, ox: viewRef.current.x, oy: viewRef.current.y, moved: false, id: e.pointerId, el: e.currentTarget };
       };
       const onPointerMove = (e) => {
         const d = dragRef.current;
@@ -1775,14 +1798,16 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
         const dy = e.clientY - d.y;
         // 4px 阈值：没超过就还是点击，不进入拖拽态
         if (!d.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
-        if (!d.moved) { d.moved = true; setDragging(true); }
+        if (!d.moved) { d.moved = true; setDragging(true); interactedRef.current = true; d.el.setPointerCapture?.(d.id); }
         suppressRef.current = true;
         setView((v) => ({ ...v, x: d.ox + dx, y: d.oy + dy }));
       };
       const onPointerUp = (e) => {
-        if (!dragRef.current) return;
+        const d = dragRef.current;
+        if (!d) return;
         dragRef.current = null;
         setDragging(false);
+        if (!d.moved) return;
         e.currentTarget.releasePointerCapture?.(e.pointerId);
         // click 在 pointerup 之后同步派发：晚一拍再解除，拖过的那一下不会打开脚本
         setTimeout(() => { suppressRef.current = false; }, 0);
@@ -1797,7 +1822,7 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
       const matches = findMatches(query);
       const matched = new Set(matches.map((n) => n.id));
       const centreOf = (n) => ({ x: n.x + NW / 2, y: n.y + NH / 2 });
-      const focusNode = (n) => { if (n && size.w > 0) { const c = centreOf(n); setView((v) => focusView(v, c.x, c.y, size.w, size.h)); } };
+      const focusNode = (n) => { if (n && size.w > 0) { interactedRef.current = true; const c = centreOf(n); setView((v) => focusView(v, c.x, c.y, size.w, size.h)); } };
       const focusMatch = (step) => {
         if (matches.length === 0) return;
         const next = (matchIndex + step + matches.length) % matches.length;
@@ -1805,10 +1830,12 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
         focusNode(matches[next]);
       };
       const onQuery = (value) => { setQuery(value); setMatchIndex(0); focusNode(findMatches(value)[0]); };
-      const zoomBy = (factor) => setView((v) => zoomView(v, factor, size.w / 2, size.h / 2));
-      const fit = () => setView(fitView(W, H, size.w, size.h));
+      const zoomBy = (factor) => { interactedRef.current = true; setView((v) => zoomView(v, factor, size.w / 2, size.h / 2)); };
+      // 「适应画布」把控制权交回自动适应：之后视口尺寸再变（拖侧栏、切双栏）会重新居中
+      const fit = () => { interactedRef.current = false; setView(fitView(W, H, size.w, size.h)); };
       // 「100%」：实际大小并聚焦入口（没有入口就聚焦第一个节点），从起点开始漫游
       const actual = () => {
+        interactedRef.current = true;
         const entry = nodes.find((n) => n.id === graph.start) ?? nodes[0];
         if (!entry || size.w <= 0) { setView({ scale: 1, x: (size.w - W) / 2, y: (size.h - H) / 2 }); return; }
         const c = centreOf(entry);
@@ -1832,20 +1859,22 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
           React.createElement(IconButton, { label: t.graphZoomIn, style: iconStyle, onClick: () => zoomBy(1.25) }, ICONS.plus),
           React.createElement(IconButton, { label: t.graphZoomFit, style: iconStyle, onClick: fit }, ICONS.fit),
           onFullscreen && React.createElement(IconButton, { label: t.graphFullscreen, style: iconStyle, onClick: onFullscreen }, ICONS.expand),
-          onClose && React.createElement(IconButton, { label: t.graphFullscreenClose, style: iconStyle, onClick: onClose }, ICONS.close)));
-      // SVG：每种路线色一个箭头 marker；节点卡片的柔和一个 feDropShadow
-      const colourOf = (lane) => (lane.broken ? T.danger : lane.color ?? P.trunk);
+          onClose && React.createElement(IconButton, { label: t.graphFullscreenClose, style: iconStyle, onClick: onClose }, ICONS.close),
+          // 操作提示收进 ? 的 tooltip，不再在画布左下角常驻压占空间
+          React.createElement(IconButton, { label: onClose ? `${t.graphHint} · ${t.graphFullscreenClose}` : t.graphHint, style: iconStyle }, ICONS.help)));
+      // SVG：每种路线色一个箭头 marker；节点卡片的柔和一个 feDropShadow。状态色取 P 表（SVG 属性里用 hex，不依赖 var()）
+      const colourOf = (lane) => (lane.broken ? P.danger : lane.color ?? P.trunk);
       const colours = [...new Set(lanes.map(colourOf))];
       const defs = React.createElement('defs', { key: 'defs' },
-        React.createElement('filter', { id: 'webgal-node-shadow', x: '-10%', y: '-20%', width: '120%', height: '150%' },
+        React.createElement('filter', { id: `webgal-node-shadow-${uid}`, x: '-10%', y: '-20%', width: '120%', height: '150%' },
           React.createElement('feDropShadow', { dx: 0, dy: 1, stdDeviation: 1, floodColor: P.shadow, floodOpacity: 0.12 })),
-        colours.map((color, i) => React.createElement('marker', { key: color, id: `webgal-arrow-${i}`, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' },
+        colours.map((color, i) => React.createElement('marker', { key: color, id: `webgal-arrow-${i}-${uid}`, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' },
           React.createElement('path', { d: 'M0 0L10 5L0 10z', fill: color }))));
       const lanePaths = lanes.map((lane, i) => {
         const color = colourOf(lane);
         const hot = vis.hot.has(i);
         return React.createElement('g', { key: `lane-${i}`, 'data-from': lane.from, 'data-to': lane.to, style: { opacity: vis.lanes.get(i), transition: 'opacity .12s' } },
-          React.createElement('path', { d: edgePath(lane.points), fill: 'none', stroke: color, strokeWidth: hot ? 2.25 : 1.75, strokeOpacity: hot ? 1 : 0.75, strokeDasharray: lane.broken ? '4 3' : undefined, markerEnd: `url(#webgal-arrow-${colours.indexOf(color)})`, style: { pointerEvents: 'none' } }),
+          React.createElement('path', { d: edgePath(lane.points), fill: 'none', stroke: color, strokeWidth: hot ? 2.25 : 1.75, strokeOpacity: hot ? 1 : 0.75, strokeDasharray: lane.broken ? '4 3' : undefined, markerEnd: `url(#webgal-arrow-${colours.indexOf(color)}-${uid})`, style: { pointerEvents: 'none' } }),
           React.createElement('title', null, `${lane.labels.join(' / ') || '→'}  (${lane.from} → ${lane.to})`));
       });
       // 标签胶囊：常驻的画在连线上、节点下——曲线上的按列间距截断（整段落在空隙里，不会被卡片盖住），
@@ -1860,7 +1889,7 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
       const cards = nodes.map((n) => {
         const colour = n.color ?? P.trunk;
         const badges = [
-          ...(n.isOrphan ? [['⚠', t.graphOrphanShort, T.warn]] : []),
+          ...(n.isOrphan ? [['⚠', t.graphOrphanShort, P.warn]] : []),
           ...(n.isBranch ? [['⑂', t.graphBranchShort, colour]] : []),
           ...(n.isStart ? [['▶', t.graphStartShort, colour]] : []),
           ...(n.isEnding ? [['★', t.graphEnding, P.pillText]] : []),
@@ -1871,14 +1900,14 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
         const title = fitText(titled ? n.title : n.file, NW - 14 - 10 - badgeWidth - 6, 12.5);
         const sub = titled ? fitText(n.file, NW - 24, 10.5) : null;
         const active = matched.has(n.id) || hover === n.id;
-        const stroke = matched.has(n.id) ? T.accent : hover === n.id ? colour : !n.exists ? P.sub : n.isOrphan ? T.warn : P.border;
+        const stroke = matched.has(n.id) ? P.accent : hover === n.id ? colour : !n.exists ? P.sub : n.isOrphan ? P.warn : P.border;
         return React.createElement('g', { key: n.id, role: 'button', tabIndex: 0, 'aria-label': t.openScene(n.file), 'data-node': n.file, 'data-role': n.role ?? '',
           onClick: () => { if (!suppressRef.current) onOpen(n.file); },
           onKeyDown: (ev) => { if (ev.key === 'Enter') onOpen(n.file); },
           onMouseEnter: () => setHover(n.id), onMouseLeave: () => setHover(null),
           style: { cursor: 'pointer', opacity: vis.nodes.get(n.id), transition: 'opacity .12s' } },
           React.createElement('title', null, `${n.title} · ${n.file}${n.isOrphan ? ` · ${t.graphOrphan}` : ''}${!n.exists ? ` · ${t.graphMissing}` : ''}`),
-          React.createElement('rect', { x: n.x, y: n.y, width: NW, height: NH, rx: 10, ry: 10, fill: P.card, stroke, strokeWidth: active ? 1.5 : 1, strokeDasharray: !n.exists || n.isOrphan ? '4 3' : undefined, filter: 'url(#webgal-node-shadow)' }),
+          React.createElement('rect', { x: n.x, y: n.y, width: NW, height: NH, rx: 10, ry: 10, fill: P.card, stroke, strokeWidth: active ? 1.5 : 1, strokeDasharray: !n.exists || n.isOrphan ? '4 3' : undefined, filter: `url(#webgal-node-shadow-${uid})` }),
           React.createElement('rect', { x: n.x + 1, y: n.y + 10, width: 3.5, height: NH - 20, rx: 1.75, ry: 1.75, fill: colour }),
           React.createElement('text', { x: n.x + 14, y: n.y + (titled ? 21 : 31), fontSize: 12.5, fontWeight: 700, fill: n.exists ? P.title : P.sub, style: { pointerEvents: 'none' } }, title.text),
           sub && React.createElement('text', { x: n.x + 14, y: n.y + 38, fontSize: 10.5, fill: P.sub, fontFamily: MONO, style: { pointerEvents: 'none' } }, sub.text),
@@ -1894,9 +1923,10 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
         React.createElement('div', { ref: viewportRef, 'data-graph': 'viewport', role: 'group', 'aria-label': t.graphLabel,
           onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp,
           style: { position: 'relative', flex: '1 1 auto', minHeight: 0, ...dots, cursor: dragging ? 'grabbing' : 'grab', touchAction: 'none', overflow: 'hidden' } },
-          React.createElement('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, style: { position: 'absolute', left: 0, top: 0, transformOrigin: '0 0', transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`, userSelect: 'none', display: 'block' } },
-            defs, ...lanePaths, ...capsules, ...cards, ...hotLabels),
-          React.createElement('span', { style: { position: 'absolute', left: 8, bottom: 6, fontSize: 10, color: P.sub, pointerEvents: 'none', whiteSpace: 'nowrap' } }, onClose ? t.graphFullscreenClose : t.graphHint)));
+          // SVG 本身铺满视口容器，平移 / 缩放只作用在内部 <g>：根 <svg> 的盒子（UA 默认 overflow:hidden）永远不会裁掉节点，
+          // 画布边缘卡片的投影也不再被 svg 边界切掉
+          React.createElement('svg', { width: '100%', height: '100%', style: { position: 'absolute', inset: 0, display: 'block', userSelect: 'none' } },
+            React.createElement('g', { transform: `translate(${view.x} ${view.y}) scale(${view.scale})` }, defs, ...lanePaths, ...capsules, ...cards, ...hotLabels))));
     }
 
     /** 「清理未用」确认浮层：列出未引用的文件（分类 + 是否占位），默认全选可取消；确认后批量删除。点外面 / Esc 关闭。 */
@@ -2168,6 +2198,9 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
           React.createElement(IconButton, { label: updated ? `${t.refresh} · ${updating ? t.updating : `${t.lastUpdated} ${updated.toLocaleTimeString()}`}` : t.refresh, className: updating ? 'webgal-spin' : undefined, onClick: () => load(true) }, ICONS.refresh));
 
         // ── 概览区块 ─────────────────────────────────────────────────────────────────
+        // 总览布局：预览在跑且容器 ≥ 1080 才分两栏——左栏预览 + 诊断，右栏管理卡片固定 440~520px（不再被挤到 30%，章节卡 / 分支图 / 资源条目舒展），
+        // 左栏 sticky 跟随滚动（顶栏 44px 吸顶 + 10px 间距），右侧长列表滚动时左侧不再露出大片空白；其余情况单栏。二级视图只渲染自己的吸顶栏。
+        const wide = width >= TWO_COLUMN_WIDTH && view === 'overview' && !!s.preview;
         // 钉住了开场场景（预览页还没连上时的兜底）标题旁挂一枚胶囊提示，重新加载按钮改为「从头重新加载」（顺带解除钉住）。
         // 编辑器同步已连上时 ▶ 走 WebSocket 跳幕，不钉不重载，只显示「已连接」。
         const previewCard = s.preview
@@ -2178,13 +2211,13 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
                   ? React.createElement(IconButton, { label: t.reloadFromStart, onClick: () => runPreview('start') }, ICONS.refresh)
                   : React.createElement(IconButton, { label: t.reloadFrame, onClick: () => setFrameKey((k) => k + 1) }, ICONS.refresh),
                 React.createElement(IconButton, { label: t.restartPreview, onClick: () => runPreview('restart') }, ICONS.restart),
+                // 两个出口图标不同：画中画式 = 弹成独立浮动窗口；方框箭头 = 浏览器新标签页
                 tabInfo?.panel?.isFloating
                   ? React.createElement(IconButton, { label: t.dockBack, onClick: dockBack }, ICONS.dock)
                   : React.createElement(IconButton, { label: t.popOut, onClick: popOut, disabled: !sidebarRight }, ICONS.popOut),
                 React.createElement('a', { href: s.preview, target: '_blank', rel: 'noopener noreferrer', title: t.openPreview, 'aria-label': t.openPreview,
                   style: { ...ICON_BUTTON, color: 'inherit', textDecoration: 'none' }, onMouseEnter: (e) => { e.currentTarget.style.background = T.hover; }, onMouseLeave: (e) => { e.currentTarget.style.background = 'transparent'; } }, ICONS.external)) },
-            React.createElement(GameFrame, { url: s.preview, reloadKey: frameKey }),
-            width > 0 && width < 720 && !tabInfo?.panel?.isFloating && React.createElement('p', { style: { margin: '6px 0 0', fontSize: 11, color: T.label2 } }, t.narrowHint))
+            React.createElement(GameFrame, { url: s.preview, reloadKey: frameKey, tall: wide }))
           : null;
         const diagnosticsCard = diagnostics.length > 0
           ? React.createElement(Card, { title: `${t.diagnostics} · ${errors} ${t.errors}, ${warnings} ${t.warnings}` },
@@ -2230,7 +2263,8 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
               const rel = c.figure ? figureRel(c.figure) : null;
               return React.createElement(Row, { key: c.id, title: t.editCharacter(c.name || c.id), onClick: () => switchTab('outline', { characterId: c.id }), trailing: '→' },
                 React.createElement('strong', { style: { ...style.ellipsis, flex: 'none' } }, c.name || c.id),
-                c.name ? Code(c.id) : null,
+                // id 标签绝不参与压缩：flex: none + min-width: auto，任何宽度下都是完整的 soyo / anon，不会被省略成 s… / a…
+                c.name ? Code(c.id, { flex: 'none', minWidth: 'auto', overflow: 'visible' }) : null,
                 c.role && React.createElement('span', { style: { ...style.muted, ...style.ellipsis } }, c.role),
                 React.createElement('span', { style: { flex: 1 } }),
                 rel && React.createElement(FigureThumb, { name: c.figure, url: figureFiles.has(rel.slice('figure/'.length)) ? assetUrl(s.preview, rel, s.assetMtimes?.[rel]) : null }));
@@ -2262,15 +2296,13 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
                 onSave: (patch, expectedHash) => guarded(async () => { await bridge.run({ a: 'story', dir, patch, expectedHash }); setView('overview'); await load(true); }) })
             : null;
 
-        // 宽容器（弹出横屏/全屏）且在概览：游戏帧 + 诊断居左，其余居右；其他情况单列。二级视图只渲染自己的吸顶栏。
-        const wide = width >= WIDE_WIDTH && view === 'overview';
         content = body
           ? body
           : React.createElement(React.Fragment, null,
               topBar,
               React.createElement(ErrorBanner, { notice, t, onDismiss: () => setNotice(null) }),
-              React.createElement('div', { style: wide ? { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 400px', gap: 10, alignItems: 'start' } : undefined },
-                React.createElement('div', { style: { minWidth: 0 } }, previewCard, diagnosticsCard),
+              React.createElement('div', { style: wide ? { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(440px, 520px)', gap: 10, alignItems: 'start' } : undefined },
+                React.createElement('div', { style: wide ? { minWidth: 0, position: 'sticky', top: 54, alignSelf: 'start' } : { minWidth: 0 } }, previewCard, diagnosticsCard),
                 React.createElement('div', { style: { minWidth: 0 } }, chapterCard, otherCard, characterCard, assetsCard)));
       }
 

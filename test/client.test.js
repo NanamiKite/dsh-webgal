@@ -103,7 +103,7 @@ const RUNNING = {
 test('the overview shows one compact top bar: lint pill, running preview as ● :port + stop, tabs, refresh', () => {
   const html = renderLoaded(RUNNING, { 0: { status: RUNNING, path: 'examples/ansugar/.webgal-status.json' } });
   assert.match(html, /title="1 个错误, 0 个警告"[^>]*><span[^>]*><svg[^>]*>.*?<\/svg>1<\/span>/, 'lint pill shows the error count');
-  assert.match(html, /<a href="http:\/\/127\.0\.0\.1:7904\/"[^>]*title="WebGAL 4\.6\.7 · http:\/\/127\.0\.0\.1:7904\/ · 在浏览器打开"[^>]*><span[^>]*><\/span>:7904<\/a>/,
+  assert.match(html, /<a href="http:\/\/127\.0\.0\.1:7904\/"[^>]*title="WebGAL 4\.6\.7 · http:\/\/127\.0\.0\.1:7904\/ · 在浏览器新标签页打开预览"[^>]*><span[^>]*><\/span>:7904<\/a>/,
     'a running preview is a ● :port link that opens a new tab; version and url live in its tooltip');
   assert.match(html, /title="停止预览"/, 'and a stop button');
   assert.doesNotMatch(html, /启动预览/, 'no start button while the preview runs');
@@ -118,7 +118,9 @@ test('the overview shows one compact top bar: lint pill, running preview as ● 
 test('the overview renders the game frame, diagnostics, chapter rows, orphan scenes, characters and asset zones', () => {
   const html = renderLoaded(RUNNING, { 0: { status: RUNNING, path: 'examples/ansugar/.webgal-status.json' } });
   assert.match(html, /<iframe[^>]+src="http:\/\/127\.0\.0\.1:7904\/"[^>]+aspect-ratio:16 ?\/ ?9/, 'game frame is embedded at 16:9');
-  assert.match(html, /弹出横屏窗口/);
+  assert.match(html, /<button type="button" title="弹出独立窗口（横屏面板）"[^>]*><svg[^>]*><path d="M12\.5 6\.5v-2[^"]*"><\/path><\/svg><\/button>/, 'the pop-out button is a picture-in-picture glyph');
+  assert.match(html, /<a href="[^"]+"[^>]*title="在浏览器新标签页打开预览"[^>]*><svg[^>]*><path d="M6 2\.5H3\.5[^"]*"><\/path><\/svg><\/a>/, 'the browser link keeps the box-with-arrow glyph, so the two exits are told apart');
+  assert.doesNotMatch(html, /侧栏太窄|16:9 横屏/, 'no narrow-sidebar hint under the frame any more');
   assert.match(html, /chapter1\.txt:3/, 'diagnostics render with file:line');
   assert.match(html, /title="打开脚本 chapter1\.txt"[\s\S]*?<strong[^>]*>放学后/, 'chapter rows open the script editor');
   assert.match(html, /title="打开脚本 ch2\.txt"[\s\S]*?<strong[^>]*>文化祭/, 'a chapter without a scene falls back to <id>.txt');
@@ -191,6 +193,24 @@ test('without a running preview the top bar offers start, thumbnails and audio f
   assert.doesNotMatch(html, /title="刷新 · /, 'refresh tooltip has no timestamp before the first snapshot');
 });
 
+test('the overview layout has three widths: a height-capped single column below 1080, and a sticky preview column beside a 440–520px management column above it', () => {
+  const noPreview = { ...RUNNING, preview: null, previewRuntime: null, previewSync: false };
+  const render = (status, width) => renderLoaded(status, { 0: { status, path: 'examples/ansugar/.webgal-status.json' }, 8: width });
+  for (const width of [500, 850]) {
+    const html = render(RUNNING, width);
+    assert.doesNotMatch(html, /grid-template-columns/, `${width}px: single column`);
+    assert.match(html, /background:var\(--wg-theatre\);max-height:clamp\(220px, 42vh, 400px\);overflow:hidden/, `${width}px: the preview theatre is capped at clamp(220px, 42vh, 400px)`);
+    assert.match(html, /<iframe[^>]*style="width:100%;max-width:calc\(\(clamp\(220px, 42vh, 400px\) - 12px\) \* 16 \/ 9\);aspect-ratio:16 ?\/ ?9/, `${width}px: the frame is bounded by the cap × 16/9, so a mid-width sidebar never grows a half-screen block`);
+    assert.match(html, /<code style="[^"]*white-space:nowrap;min-width:auto;[^"]*flex:none[^"]*">soyo<\/code>/, `${width}px: the character id tag never shrinks`);
+  }
+  const wide = render(RUNNING, 1400);
+  assert.match(wide, /grid-template-columns:minmax\(0, 1fr\) minmax\(440px, 520px\)/, '1400px with a running preview: two columns, management column 440–520px');
+  assert.match(wide, /<div style="min-width:0;position:sticky;top:54px;align-self:start">/, 'the preview column is sticky under the 44px top bar');
+  assert.match(wide, /max-height:calc\(100vh - 220px\)/, 'and its theatre may grow with the viewport height');
+  const idle = render(noPreview, 1400);
+  assert.doesNotMatch(idle, /grid-template-columns|position:sticky;top:54px/, '1400px without a running preview stays single-column (nothing to put beside)');
+});
+
 test('asset reference sites jump to the scene line, unused assets get a cleanup popover, and the story graph renders as an LR route canvas', () => {
   // 分支图用真实的 Host 推导（与快照同形）：start → chapter1（终幕，唯一出边断链）、chapter2 → chapter1 是回边（大纲分支）、chapter1 → nowhere 断链
   const statementsOf = (scenes) => Object.entries(scenes).flatMap(([scene, text]) => parseScene(text).map((s) => ({ ...s, scene })));
@@ -220,26 +240,27 @@ test('asset reference sites jump to the scene line, unused assets get a cleanup 
   for (const label of ['缩小', '放大', '适应画布', '全屏展开']) assert.match(html, new RegExp(`title="${label}" aria-label="${label}"`), `toolbar offers ${label}`);
   assert.match(html, /title="实际大小（100%，聚焦入口）"[^>]*>100%<\/button>/, 'the zoom readout doubles as the actual-size button');
   assert.match(html, /<div data-graph="viewport" role="group" aria-label="剧情分支图" style="position:relative;[^"]*cursor:grab;touch-action:none;overflow:hidden">/, 'the viewport pans (grab cursor) and owns its touch gestures');
-  assert.match(html, /拖拽平移 · Ctrl \+ 滚轮缩放 · 点节点打开脚本/, 'a hint explains pan / zoom / open');
-  assert.match(html, new RegExp(`<svg width="${storyGraph.width}" height="${storyGraph.height}" viewBox="0 0 ${storyGraph.width} ${storyGraph.height}" style="position:absolute;left:0;top:0;transform-origin:0 0;transform:translate\\(16px, 16px\\) scale\\(1\\)`), 'the SVG is positioned by a transform so pan and zoom never re-layout the cards');
+  assert.match(html, /<svg width="100%" height="100%" style="position:absolute;inset:0;display:block;user-select:none"><g transform="translate\(16 16\) scale\(1\)">/, 'the SVG fills the viewport and only the inner <g> carries the pan / zoom transform (first frame rests at PAD, 1:1)');
+  assert.match(html, /title="拖拽平移 · Ctrl \+ 滚轮缩放 · 点节点打开脚本" aria-label="[^"]*"[^>]*><svg[^>]*><path d="M6 6a2 2 0 1 1 3 1\.7/, 'the pan / zoom hint lives in the ? tooltip, not on the canvas');
+  assert.doesNotMatch(html, /<span style="position:absolute;left:8;bottom:6px/, 'no hint text pressed into the canvas corner');
   // 连线：每种颜色一个箭头 marker；主干板岩蓝 1.75px 微透；回边 chapter2 → chapter1 是绕到图下方的 loop，胶囊显示大纲文案；断链红色虚线
-  assert.match(html, /<marker id="webgal-arrow-0"[^>]*><path d="M0 0L10 5L0 10z" fill="#475569"><\/path><\/marker>/, 'one arrowhead marker per lane colour');
-  assert.match(html, /<filter id="webgal-node-shadow"[^>]*><feDropShadow[^>]*flood-color="#0F172A" flood-opacity="0\.12">/, 'node cards carry a soft drop shadow');
+  assert.match(html, /<marker id="webgal-arrow-0-wg1"[^>]*><path d="M0 0L10 5L0 10z" fill="#475569"><\/path><\/marker>/, 'one arrowhead marker per lane colour');
+  assert.match(html, /<filter id="webgal-node-shadow-wg1"[^>]*><feDropShadow[^>]*flood-color="#0F172A" flood-opacity="0\.12">/, 'node cards carry a soft drop shadow');
   const lane = (from, to) => { const k = html.indexOf(`data-from="${from}" data-to="${to}"`); return html.slice(k, html.indexOf('</g>', k)); };
   const trunk = lane('start.txt', 'chapter1.txt');
-  assert.match(trunk, /stroke="#475569" stroke-width="1\.75" stroke-opacity="0\.75" marker-end="url\(#webgal-arrow-0\)"/, 'the trunk lane is slate, 1.75px, slightly translucent');
+  assert.match(trunk, /stroke="#475569" stroke-width="1\.75" stroke-opacity="0\.75" marker-end="url\(#webgal-arrow-0-wg1\)"/, 'the trunk lane is slate, 1.75px, slightly translucent');
   const loop = lane('chapter2.txt', 'chapter1.txt');
   assert.match(loop, /<title>去天台  \(chapter2\.txt → chapter1\.txt\)<\/title>/, 'the lane tooltip lists every label on it');
   assert.match(loop, /d="M[^"]*C[^"]*L[^"]*C[^"]*"/, 'a backward edge is routed in three segments around the cards');
   assert.match(html, /<rect x="[^"]*" y="[^"]*" width="[\d.]+" height="16" rx="8" ry="8" fill="#FFFFFF" stroke="#E2E8F0"><\/rect><text[^>]*font-size="9\.5" font-weight="500" fill="#475569" text-anchor="middle">去天台<\/text>/, 'choose copy sits in a white capsule on the lane');
   const broken = lane('chapter1.txt', 'nowhere.txt');
-  assert.match(broken, /stroke="var\(--wg-danger\)" stroke-width="1\.75"[^>]*stroke-dasharray="4 3" marker-end="url\(#webgal-arrow-1\)"/, 'broken edges are red dashed with their own arrowhead');
+  assert.match(broken, /stroke="#DC2626" stroke-width="1\.75"[^>]*stroke-dasharray="4 3" marker-end="url\(#webgal-arrow-1-wg1\)"/, 'broken edges are red dashed (palette hex, no var() in SVG attributes) with their own arrowhead');
   // 节点卡：固定 172×52、左 3.5px 路线色条、12.5px 加粗标题 + 10.5px 等宽文件名、右上角微标；孤立琥珀虚线、缺失灰虚线
   const node = (file) => { const k = html.indexOf(`data-node="${file}"`); const next = html.indexOf('data-node="', k + 1); return html.slice(k, next < 0 ? html.indexOf('</svg>', k) : next); };
-  assert.match(node('start.txt'), /data-role="start"[\s\S]*<rect x="16" y="[\d.]+" width="172" height="52" rx="10" ry="10" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1" filter="url\(#webgal-node-shadow\)"><\/rect><rect x="17" y="[\d.]+" width="3\.5" height="32" rx="1\.75" ry="1\.75" fill="#475569"><\/rect><text x="30" y="[\d.]+" font-size="12\.5" font-weight="700" fill="#1E293B"[^>]*>start\.txt<\/text>/, 'the entry has no outline title, so it shows the file name on one line over a slate bar');
+  assert.match(node('start.txt'), /data-role="start"[\s\S]*<rect x="16" y="[\d.]+" width="172" height="52" rx="10" ry="10" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1" filter="url\(#webgal-node-shadow-wg1\)"><\/rect><rect x="17" y="[\d.]+" width="3\.5" height="32" rx="1\.75" ry="1\.75" fill="#475569"><\/rect><text x="30" y="[\d.]+" font-size="12\.5" font-weight="700" fill="#1E293B"[^>]*>start\.txt<\/text>/, 'the entry has no outline title, so it shows the file name on one line over a slate bar');
   assert.match(node('start.txt'), /font-size="9" font-weight="600" fill="#475569" text-anchor="middle">▶ 入口<\/text>/, '▶ 入口 badge');
   assert.match(node('chapter1.txt'), /data-role="ending"[\s\S]*font-weight="700" fill="#1E293B"[^>]*>放学后<\/text><text[^>]*font-size="10\.5" fill="#94A3B8" font-family="[^"]*"[^>]*>chapter1\.txt<\/text>[\s\S]*font-size="9" font-weight="600" fill="#475569" text-anchor="middle">★ 终幕/, 'an outline chapter shows the Chinese title over the mono file name and the ★ 终幕 badge');
-  assert.match(node('chapter2.txt'), /data-role="orphan"[\s\S]*stroke="var\(--wg-warn\)" stroke-width="1" stroke-dasharray="4 3"[\s\S]*>⚠ 孤立<\/text>/, 'an orphan node is amber dashed with the ⚠ badge');
+  assert.match(node('chapter2.txt'), /data-role="orphan"[\s\S]*stroke="#D97706" stroke-width="1" stroke-dasharray="4 3"[\s\S]*>⚠ 孤立<\/text>/, 'an orphan node is amber dashed with the ⚠ badge');
   assert.match(node('nowhere.txt'), /stroke="#94A3B8" stroke-width="1" stroke-dasharray="4 3"[\s\S]*font-weight="700" fill="#94A3B8"[^>]*>nowhere\.txt/, 'a missing node is grey dashed with de-emphasised text');
   assert.match(html, /aria-label="打开脚本 chapter1\.txt"[^>]*style="cursor:pointer/, 'nodes are keyboard-focusable buttons that open the script');
   // 折叠：记忆为关时只留展开按钮
@@ -688,7 +709,11 @@ test('static review guards: theme tokens exist, one grid only in the wide branch
   const grids = src.split('\n').filter((line) => /gridTemplateColumns/.test(line));
   assert.equal(grids.length, 1, 'single grid: the wide overview branch (the tray is gone)');
   assert.match(grids[0], /wide \? \{/);
-  assert.match(src, /const wide = width >= WIDE_WIDTH && view === 'overview'/);
+  assert.match(src, /const wide = width >= TWO_COLUMN_WIDTH && view === 'overview' && !!s\.preview/, 'two columns only when the preview runs and the container is ≥ 1080');
+  assert.match(src, /gridTemplateColumns: 'minmax\(0, 1fr\) minmax\(440px, 520px\)'/, 'the management column keeps 440–520px instead of being squeezed to 30%');
+  assert.match(src, /position: 'sticky', top: 54, alignSelf: 'start'/, 'the preview column follows the scroll (sticky bar 44px + 10px gap)');
+  assert.match(src, /maxHeight: cap, overflow: 'hidden'/, 'the single-column preview theatre is height-capped');
+  assert.match(src, /const cap = tall \? 'calc\(100vh - 220px\)' : 'clamp\(220px, 42vh, 400px\)'/, 'clamp(220px, 42vh, 400px) in one column, viewport-bound in two');
   assert.match(src, /aspectRatio: '16 \/ 9'/, 'game frame keeps the 16:9 aspect instead of stretching');
   assert.ok(!/action: start/.test(src), 'copy does not leak tool argument syntax');
   assert.match(src, /respectGitignore: false/, 'status file is found even when gitignored');
