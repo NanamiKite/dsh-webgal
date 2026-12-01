@@ -14,7 +14,7 @@ test('refreshStatus writes a snapshot with story, scenes, assets, diagnostics an
     'game/story.json': JSON.stringify({ title: 'Starlight', chapters: [{ id: 'ch1', scene: 'start.txt' }] }),
     'game/scene/orphan.txt': 'WebGAL:lost;\n',
   });
-  const status = refreshStatus(dir, { preview: fakePreview({ running: true, url: 'http://127.0.0.1:1234/' }) });
+  const status = refreshStatus(dir, { preview: fakePreview({ running: true, url: 'http://127.0.0.1:1234/', runtime: '4.6.7' }) });
   assert.equal(status.title, 'Starlight');
   assert.equal(status.hasStory, true);
   assert.equal(status.story.chapters[0].id, 'ch1');
@@ -32,6 +32,7 @@ test('refreshStatus writes a snapshot with story, scenes, assets, diagnostics an
   assert.equal(status.diagnostics[0].code, 'ORPHAN_SCENE');
   assert.equal(status.diagnosticsTruncated, 0);
   assert.equal(status.preview, 'http://127.0.0.1:1234/');
+  assert.equal(status.previewRuntime, '4.6.7', 'the panel shows the served runtime version in the preview tooltip');
   assert.match(status.updatedAt, /^\d{4}-\d{2}-\d{2}T/);
   const onDisk = JSON.parse(readFileSync(path.join(dir, '.webgal-status.json'), 'utf8'));
   assert.deepEqual(onDisk, status);
@@ -49,6 +50,7 @@ test('preview is taken from the manager, so a later tool call does not erase a r
   assert.equal(refreshStatus(dir, { preview: fakePreview({ running: true, url: 'http://x/' }) }).preview, 'http://x/');
   // 预览停了：快照如实反映
   assert.equal(refreshStatus(dir, { preview: fakePreview({ running: false }) }).preview, null);
+  assert.equal(refreshStatus(dir, { preview: fakePreview({ running: false, runtime: '4.6.7' }) }).previewRuntime, null, 'no runtime shown while stopped');
   // 不传 preview manager（例如测试或其他调用方）：preview 为 null，不会误报
   assert.equal(refreshStatus(dir).preview, null);
 });

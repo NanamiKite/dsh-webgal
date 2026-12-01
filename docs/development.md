@@ -4,7 +4,7 @@
 
 ```
 index.js              插件入口：apply() 注册工具与 /webgal 命令，卸载时停止预览服务
-client.js             浏览器半侧：右侧边栏「WebGAL 工程」页签，读状态、写工程、嵌预览（手写 loader-factory，无构建）
+client.js             浏览器半侧：右侧边栏「WebGAL」页签，读状态、写工程、嵌预览（手写 loader-factory，无构建）
 tools.js              八个 ToolDefinition：参数校验、工作目录解析、输出渲染
 commands.js           面板的写入通道：一条 /webgal 命令，五个动作，复用 src/ 的同一批函数
 src/
@@ -33,7 +33,7 @@ docs/                 按功能划分的文档
 
 `client.js` 走 DSH 的 loader-factory 协议：`window.__ModuleLoader__.load({ id: 包名, factory(require) })`，`require('react')` 由浏览器模块表提供。它用 `ctx.sidebarRightTabs.register` 声明页签类型，`ctx.slots.register({ name: 'sidebar.right.pane.tab', key: id })` 挂页面。
 
-读：`ctx.remote.workspaceFiles` 读 Host 写的 `.webgal-status.json` 和 `game/scene/*.txt` 原文（按行分页读完）。写：`ctx.remote.commands.execute(sessionId, '/webgal <json>', attachments)`，拖进来的文件先经 `ctx.fileUpload.upload` 拿回执再作为附件提交。面板不在浏览器侧重复任何校验逻辑——校验在 Host，错误原文显示在通知条里。预览是 `iframe`，`aspect-ratio: 16 / 9` 等比缩放；「弹出横屏窗口」调 `ctx.sidebarRight.float(tabId, rect)`。
+读：`ctx.remote.workspaceFiles` 读 Host 写的 `.webgal-status.json` 和 `game/scene/*.txt` 原文（按行分页读完）。写：`ctx.remote.commands.execute(sessionId, '/webgal <json>', attachments)`，拖进来的文件先经 `ctx.fileUpload.upload` 拿回执再作为附件提交。面板不在浏览器侧重复任何校验逻辑——校验在 Host，错误原文显示在红色横幅里。预览是 `iframe`，`aspect-ratio: 16 / 9` 等比缩放；「弹出横屏窗口」调 `ctx.sidebarRight.float(tabId, rect)`。
 
 没有构建步骤，改 `client.js` 后 toggle 插件即可。`test/client.test.js` 用 devDependency 的 React 模拟 loader 环境，注入状态做服务端渲染，覆盖概览、大纲、脚本三个视图的渲染和写入通道的调用形状，但**不能替代真实浏览器渲染**——主题、布局、slot 注入、拖放的实际表现要在 DSH 页面里看。
 

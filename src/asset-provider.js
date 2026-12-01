@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { listAssets } from './asset-scanner.js';
 import { MOODS, encodePng, gradientPixels, guessMood, silhouettePixels, silentWav } from './placeholder.js';
@@ -126,6 +126,24 @@ export function createAssetService(providers = [placeholderProvider]) {
     /** 列出工程现有素材（透传 asset-scanner，便于工具层一次调用）。 */
     list(projectDir) {
       return listAssets(projectDir);
+    },
+
+    /** 删除 game/<kind dir>/<path> 及其在 assets_meta.json 里的条目；path 必须在该 kind 的目录下。引用它的脚本会由 lint 报 ASSET_NOT_FOUND。 */
+    remove(projectDir, { kind, path: rel }) {
+      const kindDef = ASSET_KINDS[kind];
+      if (!kindDef) throw new Error(`Unsupported asset kind "${kind}"; expected one of ${Object.keys(ASSET_KINDS).join(', ')}`);
+      const target = String(rel).replace(/\\/g, '/');
+      if (!target.startsWith(`${kindDef.dir}/`) || target.split('/').includes('..')) throw new Error(`Invalid asset path "${rel}": expected a file under game/${kindDef.dir}/.`);
+      const abs = path.join(projectDir, 'game', target);
+      if (!existsSync(abs)) throw new Error(`Cannot delete game/${target}: it does not exist.`);
+      unlinkSync(abs);
+      const metaFile = assetsMetaPath(projectDir);
+      if (existsSync(metaFile)) {
+        const meta = readMeta(projectDir);
+        delete meta[target];
+        writeMeta(projectDir, meta);
+      }
+      return { path: target };
     },
   };
 }

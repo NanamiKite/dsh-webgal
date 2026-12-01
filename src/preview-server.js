@@ -85,7 +85,7 @@ export function createPreviewManager() {
   const running = new Map();
   const status = root => {
     const session = running.get(root);
-    return session ? { running: true, url: session.url, port: session.port, runtimeDir: session.runtimeDir } : { running: false };
+    return session ? { running: true, url: session.url, port: session.port, runtimeDir: session.runtimeDir, runtime: session.runtime } : { running: false };
   };
   const stop = async root => {
     const session = running.get(root);
@@ -93,9 +93,9 @@ export function createPreviewManager() {
     return { running: false };
   };
   return {
-    /** runtimeDir：已安装的 WebGAL 运行时目录（可选）。给了就与工程目录合并托管。 */
-    async start(root, port, { runtimeDir = null } = {}) {
-      if (!running.has(root)) running.set(root, await startPreview(root, { port, runtimeDir }));
+    /** runtimeDir：已安装的 WebGAL 运行时目录（可选）。给了就与工程目录合并托管；runtimeVersion 只用于状态展示。 */
+    async start(root, port, { runtimeDir = null, runtimeVersion = null } = {}) {
+      if (!running.has(root)) running.set(root, { ...await startPreview(root, { port, runtimeDir }), runtime: runtimeVersion });
       return status(root);
     },
     stop,
