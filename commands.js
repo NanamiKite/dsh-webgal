@@ -105,7 +105,7 @@ export function createCommands({ ctx, config, preview, assets }) {
       const verb = replace ? 'Replaced' : result.created ? 'Imported' : 'Kept existing';
       return `${verb} game/${result.path}${result.created ? '' : ' (set overwrite to replace it)'}. Reference it as: ${result.path}`;
     },
-    async preview({ action = 'start', port }, root) {
+    async preview({ action = 'start', port, scene }, root) {
       if (action === 'stop') {
         await preview.stop(root);
         refresh(root);
@@ -113,9 +113,10 @@ export function createCommands({ ctx, config, preview, assets }) {
       }
       if (action === 'restart') await preview.stop(root);
       const runtime = resolveRuntimeDir(config.runtimeDir);
-      const state = await preview.start(root, port ?? DEFAULT_PORT, { runtimeDir: runtime?.dir ?? null, runtimeVersion: runtime?.version ?? null });
+      // scene：面板「从此幕试玩」——预览服务对 start.txt 的请求改回 changeScene:<scene>;；不带 scene 的一切 start 都从头开始
+      const state = await preview.start(root, port ?? DEFAULT_PORT, { runtimeDir: runtime?.dir ?? null, runtimeVersion: runtime?.version ?? null, startScene: scene ?? null });
       refresh(root);
-      return `Preview running at ${state.url} (WebGAL ${runtime ? runtime.version : 'runtime not installed: project files only'}).`;
+      return `Preview running at ${state.url} (WebGAL ${runtime ? runtime.version : 'runtime not installed: project files only'})${state.startScene ? `, starting from ${state.startScene}` : ''}.`;
     },
   };
 

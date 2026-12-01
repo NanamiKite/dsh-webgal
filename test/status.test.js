@@ -14,7 +14,7 @@ test('refreshStatus writes a snapshot with story, scenes, assets, diagnostics an
     'game/story.json': JSON.stringify({ title: 'Starlight', chapters: [{ id: 'ch1', scene: 'start.txt' }] }),
     'game/scene/orphan.txt': 'WebGAL:lost;\n',
   });
-  const status = refreshStatus(dir, { preview: fakePreview({ running: true, url: 'http://127.0.0.1:1234/', runtime: '4.6.7' }) });
+  const status = refreshStatus(dir, { preview: fakePreview({ running: true, url: 'http://127.0.0.1:1234/', runtime: '4.6.7', startScene: 'chapter2.txt' }) });
   assert.equal(status.title, 'Starlight');
   assert.equal(status.hasStory, true);
   assert.equal(status.story.chapters[0].id, 'ch1');
@@ -33,6 +33,11 @@ test('refreshStatus writes a snapshot with story, scenes, assets, diagnostics an
   assert.equal(status.diagnosticsTruncated, 0);
   assert.equal(status.preview, 'http://127.0.0.1:1234/');
   assert.equal(status.previewRuntime, '4.6.7', 'the panel shows the served runtime version in the preview tooltip');
+  assert.equal(status.previewScene, 'chapter2.txt', 'and the pinned start scene, if any');
+  // 行数：空文件为 0，末尾换行不多算一行
+  assert.equal(status.sceneLines['start.txt'], 11);
+  assert.equal(status.sceneLines['chapter2.txt'], 2);
+  assert.equal(status.sceneLines['orphan.txt'], 1);
   assert.match(status.updatedAt, /^\d{4}-\d{2}-\d{2}T/);
   const onDisk = JSON.parse(readFileSync(path.join(dir, '.webgal-status.json'), 'utf8'));
   assert.deepEqual(onDisk, status);

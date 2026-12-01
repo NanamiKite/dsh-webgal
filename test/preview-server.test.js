@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -48,7 +49,7 @@ test('the preview manager runs one server per project and reports status', async
   const second = await manager.start(dir, 0);
   assert.equal(first.running, true);
   assert.equal(second.url, first.url);
-  assert.deepEqual(manager.status(dir), { running: true, url: first.url, port: first.port, runtimeDir: null, runtime: null });
+  assert.deepEqual(manager.status(dir), { running: true, url: first.url, port: first.port, runtimeDir: null, runtime: null, startScene: null });
   const withRuntime = await manager.start(makeProject(t, VALID_PROJECT), 0, { runtimeVersion: '4.6.7' });
   assert.equal(withRuntime.runtime, '4.6.7', 'status carries the served runtime version for the panel tooltip');
   assert.equal((await fetch(`${first.url}game/scene/start.txt`)).status, 200);
@@ -88,6 +89,45 @@ test('the merged resolver still refuses traversal through the runtime dir', asyn
   t.after(session.close);
   const status = await rawGet(session.port, '/assets/..%2f..%2fpackage.json');
   assert.equal(status, '404');
+});
+
+test('a pinned start scene is served in place of start.txt without touching disk; a plain start unpins', async t => {
+  const dir = makeProject(t, VALID_PROJECT);
+  const startFile = path.join(dir, 'game/scene/start.txt');
+  const real = readFileSync(startFile, 'utf8');
+  const startSceneRef = { current: null };
+  const session = await startPreview(dir, { port: 0, startSceneRef });
+  t.after(session.close);
+  // 用 node:http 而不是 fetch：系统随机分配的端口可能落在 fetch 的“坏端口”名单里
+  const text = (url) => new Promise((resolve, reject) => {
+    http.get(url, (res) => { let body = ''; res.setEncoding('utf8'); res.on('data', (c) => { body += c; }); res.on('end', () => resolve({ status: res.statusCode, type: res.headers['content-type'], body })); }).on('error', reject);
+  });
+  assert.equal((await text(`${session.url}game/scene/start.txt`)).body, real, 'unpinned: the real entry scene');
+
+  startSceneRef.current = 'chapter2.txt';
+  const pinned = await text(`${session.url}game/scene/start.txt`);
+  assert.equal(pinned.status, 200);
+  assert.equal(pinned.type, 'text/plain; charset=utf-8');
+  assert.equal(pinned.body, 'changeScene:chapter2.txt;', 'the engine always opens start.txt, so it is redirected to the pinned scene');
+  assert.equal((await text(`${session.url}game/scene/chapter2.txt`)).body, 'WebGAL:Chapter two;\nchangeScene:start.txt;\n', 'other scenes are untouched');
+  assert.equal(readFileSync(startFile, 'utf8'), real, 'the file on disk is never modified');
+  const head = await new Promise((resolve, reject) => { http.request(`${session.url}game/scene/start.txt`, { method: 'HEAD' }, (res) => { res.resume(); res.on('end', () => resolve(res)); }).on('error', reject).end(); });
+  assert.equal(head.statusCode, 200);
+  assert.equal(head.headers['content-type'], 'text/plain; charset=utf-8', 'HEAD is answered with the same headers and no body');
+
+  startSceneRef.current = null;
+  assert.equal((await text(`${session.url}game/scene/start.txt`)).body, real, 'unpinned again');
+
+  // 管理器：start 带 scene 就钉住，不带 scene 的一切 start 都从头开始
+  const manager = createPreviewManager();
+  t.after(manager.stopAll);
+  const pinnedStatus = await manager.start(dir, 0, { startScene: 'chapter2.txt' });
+  assert.equal(pinnedStatus.startScene, 'chapter2.txt');
+  assert.equal((await text(`${pinnedStatus.url}game/scene/start.txt`)).body, 'changeScene:chapter2.txt;');
+  assert.equal(manager.status(dir).startScene, 'chapter2.txt');
+  const plain = await manager.start(dir, 0);
+  assert.equal(plain.startScene, null, 'a plain start unpins');
+  assert.equal((await text(`${plain.url}game/scene/start.txt`)).body, real);
 });
 
 function rawGet(port, rawPath) {

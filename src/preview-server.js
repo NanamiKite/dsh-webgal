@@ -44,12 +44,24 @@ function safeDecode(urlPath) {
   try { return decodeURIComponent(urlPath); } catch { return null; }
 }
 
-/** 处理一次静态请求：GET/HEAD 返回文件，其他方法 405，找不到或越界 404。 */
-export function createStaticHandler(root, runtimeDir = null) {
+/**
+ * 处理一次静态请求：GET/HEAD 返回文件，其他方法 405，找不到或越界 404。
+ * startSceneRef.current 有值时（面板「从此幕试玩」），对 game/scene/start.txt 的请求改回一段
+ * `changeScene:<scene>;`——引擎固定从 start.txt 开场，这样就能从任意一幕开始试玩而不用改磁盘上的 start.txt。
+ * 其他场景文件照常；startSceneRef 清空后恢复真实文件。
+ */
+export function createStaticHandler(root, runtimeDir = null, { startSceneRef = null } = {}) {
   const resolve = runtimeDir ? createMergedResolver(root, runtimeDir) : (urlPath) => resolveRequestPath(root, urlPath);
+  const sendText = (req, res, text) => {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': Buffer.byteLength(text), 'Cache-Control': 'no-cache' });
+    res.end(req.method === 'HEAD' ? undefined : text);
+  };
   return (req, res) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405).end(); return; }
-    const file = resolve(new URL(req.url, 'http://localhost').pathname);
+    const pathname = new URL(req.url, 'http://localhost').pathname;
+    const pinned = startSceneRef?.current;
+    if (pinned && (safeDecode(pathname) ?? '').toLowerCase() === '/game/scene/start.txt') { sendText(req, res, `changeScene:${pinned};`); return; }
+    const file = resolve(pathname);
     if (file === null) { res.writeHead(404).end(); return; }
     res.writeHead(200, {
       'Content-Type': MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream',
@@ -62,9 +74,9 @@ export function createStaticHandler(root, runtimeDir = null) {
 }
 
 /** 启动静态服务；port 为 0 时由系统分配。runtimeDir 存在时与工程目录合并托管。 */
-export function startPreview(root, { port = DEFAULT_PORT, host = DEFAULT_HOST, runtimeDir = null } = {}) {
+export function startPreview(root, { port = DEFAULT_PORT, host = DEFAULT_HOST, runtimeDir = null, startSceneRef = null } = {}) {
   return new Promise((resolve, reject) => {
-    const server = createServer(createStaticHandler(root, runtimeDir));
+    const server = createServer(createStaticHandler(root, runtimeDir, { startSceneRef }));
     server.once('error', reject);
     server.listen(port, host, () => {
       const actual = server.address().port;
@@ -85,7 +97,7 @@ export function createPreviewManager() {
   const running = new Map();
   const status = root => {
     const session = running.get(root);
-    return session ? { running: true, url: session.url, port: session.port, runtimeDir: session.runtimeDir, runtime: session.runtime } : { running: false };
+    return session ? { running: true, url: session.url, port: session.port, runtimeDir: session.runtimeDir, runtime: session.runtime, startScene: session.startSceneRef.current } : { running: false };
   };
   const stop = async root => {
     const session = running.get(root);
@@ -93,9 +105,16 @@ export function createPreviewManager() {
     return { running: false };
   };
   return {
-    /** runtimeDir：已安装的 WebGAL 运行时目录（可选）。给了就与工程目录合并托管；runtimeVersion 只用于状态展示。 */
-    async start(root, port, { runtimeDir = null, runtimeVersion = null } = {}) {
-      if (!running.has(root)) running.set(root, { ...await startPreview(root, { port, runtimeDir }), runtime: runtimeVersion });
+    /**
+     * runtimeDir：已安装的 WebGAL 运行时目录（可选）。给了就与工程目录合并托管；runtimeVersion 只用于状态展示。
+     * startScene：钉住开场场景（面板「从此幕试玩」）；每次 start 都会重新设置——不带就是从头开始。
+     */
+    async start(root, port, { runtimeDir = null, runtimeVersion = null, startScene = null } = {}) {
+      if (!running.has(root)) {
+        const startSceneRef = { current: null };
+        running.set(root, { ...await startPreview(root, { port, runtimeDir, startSceneRef }), runtime: runtimeVersion, startSceneRef });
+      }
+      running.get(root).startSceneRef.current = startScene;
       return status(root);
     },
     stop,
