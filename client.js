@@ -34,7 +34,14 @@ window.__ModuleLoader__.load({
     const WIDE_WIDTH = 960;
     // 脚本编辑器的等宽字体与行高：行号槽和 textarea 必须逐像素一致，否则滚到底会漂
     const LINE_HEIGHT = 20;
-    const MONO = "ui-monospace, Consolas, 'Courier New', monospace";
+    /**
+     * 编辑面字体栈：textarea 与着色 <pre> 必须逐字相同，否则中英文混排的长行会重影——
+     * 浏览器给 <textarea> 和 <pre> 的 CJK 回退字体可能不同，所以把中文回退显式写进同一栈，
+     * 并连同 font-size / line-height / letter-spacing / ligatures / tab-size 一起统一（EDITOR_TEXT）。
+     */
+    const MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, 'PingFang SC', 'Microsoft YaHei', monospace";
+    /** textarea 与着色层共用的排版参数：任何一项不一致都会让光标与着色错位。 */
+    const EDITOR_TEXT = { fontFamily: MONO, fontSize: 12, lineHeight: `${LINE_HEIGHT}px`, letterSpacing: '0', fontVariantLigatures: 'none', tabSize: 2, boxSizing: 'border-box' };
     const ASSET_KINDS = ['background', 'figure', 'bgm', 'vocal'];
     const ACCEPT = { background: '.png,.jpg,.jpeg,.webp', figure: '.png,.jpg,.jpeg,.webp', bgm: '.mp3,.ogg,.wav', vocal: '.mp3,.ogg,.wav' };
     const FIGURE_LIST_ID = 'webgal-figures';
@@ -1065,7 +1072,7 @@ window.__ModuleLoader__.load({
     function HighlightLayer({ text, current, currentColor, layerRef }) {
       const lines = text.split('\n');
       return React.createElement('pre', { ref: layerRef, 'aria-hidden': true,
-        style: { position: 'absolute', inset: 0, margin: 0, padding: EDITOR_PAD, fontFamily: MONO, fontSize: 12, lineHeight: `${LINE_HEIGHT}px`, whiteSpace: 'pre', overflow: 'hidden', color: T.label1, pointerEvents: 'none' } },
+        style: { position: 'absolute', inset: 0, margin: 0, padding: EDITOR_PAD, ...EDITOR_TEXT, whiteSpace: 'pre', overflow: 'hidden', scrollbarGutter: 'stable', color: T.label1, pointerEvents: 'none' } },
         lines.map((line, i) => {
           const kind = lineKind(line);
           const tint = LINE_TINT[kind];
@@ -1091,16 +1098,19 @@ window.__ModuleLoader__.load({
       const [showDiag, setShowDiag] = useState(true);
       const [helpOpen, setHelpOpen] = useState(false);
       const [cursorLine, setCursorLine] = useState(0);
-      const [trayTab, setTrayTab] = useState('background');
-      const [figureSlot, setFigureSlot] = useState('left');
+      // 下面两个 state 现在已无消费者（素材托盘已移除），保留是为了不改动 hook 顺序；它们常量为初值、永不 set
+      const [trayTab] = useState('background');
+      const [figureSlot] = useState('left');
       const [stageManual, setStageManual] = useState(null);
       const [previewH, setPreviewH] = useState(null); // 分隔条拖出的预览高度（px）；null = 自适应默认
       const [focused, setFocused] = useState(false); // 编辑面聚焦：1px 细边框高亮代替刺眼的 outline
-      // 布局按容器宽度响应：< 960（常规侧栏）→ 上下结构：舞台在编辑器上方（默认收起，可一键展开，限高 220 居中 16:9），
-      // 编辑器占满 100% 宽，顶部恢复 5 个插入按钮，无托盘；>= 960 → 左右分栏，舞台旁着编辑器并带素材托盘。
-      // stageManual 是用户在顶栏的手动选择：在任一布局下都优先于默认值。
+      // 布局全尺寸统一：上下两张卡片 + 可拖拽分隔条（不再按 960px 分左右两栏）。
+      // 宽容器（≥ 960）默认展开舞台、预览卡默认 300px；窄侧栏默认收起、展开后 220px；分隔条拖动范围 160~560，双击恢复默认。
+      // stageManual 是用户在顶栏的手动选择，优先于宽度默认值。
       const wide = stageWidth >= WIDE_WIDTH;
       const stageOn = stageManual ?? wide;
+      const previewDefault = wide ? 300 : 220;
+      const previewHeight = Math.max(160, Math.min(560, previewH ?? previewDefault));
       const isDirty = target.content !== target.saved;
       const mine = diagnostics.filter((d) => d.file === target.scene);
       const errors = mine.filter((d) => d.severity === 'error').length;
@@ -1173,27 +1183,6 @@ window.__ModuleLoader__.load({
         }
         applyInsertion(insertStatement(target.content, start, end, menu.statement(item.value)));
       };
-      /** 托盘插入：与顶部菜单共用 selection / applyInsertion；立绘按当前槽位预设写 -left / -right / 不写（中）。 */
-      const insertTray = {
-        background: (file) => pick(menus[0], { value: file }),
-        figure: (file) => {
-          const [start, end] = selection();
-          return applyInsertion(insertStatement(target.content, start, end, `changeFigure:${file}${figureSlot === 'left' ? ' -left' : figureSlot === 'right' ? ' -right' : ''};`));
-        },
-        bgm: (file) => pick(menus[2], { value: file }),
-        vocal: (file) => pick(menus[3], { value: file }),
-        // 分支 Tab：点其他场景 → 插入 changeScene:<scene>;（本文件 label 另有专门入口，见 AssetTray）
-        scene: (scene) => {
-          const [start, end] = selection();
-          return applyInsertion(insertStatement(target.content, start, end, `changeScene:${scene};`));
-        },
-        label: (label) => {
-          const [start, end] = selection();
-          return applyInsertion(insertStatement(target.content, start, end, `jumpLabel:${label};`));
-        },
-      };
-      /** 本文件已有的 label:行（给托盘「分支」Tab 用）。 */
-      const labels = target.content.split('\n').map((l) => /^\s*label:\s*([^;\s]+)\s*;/.exec(l)).filter(Boolean).map((m) => m[1]);
       /** 步进：把光标移到 target 行首并同步滚动（上下方向键浏览时 textarea 自己也会滚，这里只管点按钮的情况）。 */
       const stepTo = (line) => {
         const el = ref.current;
@@ -1240,25 +1229,22 @@ window.__ModuleLoader__.load({
       // min-width: 0 + overflow: hidden——长行只在 textarea / 着色层内部横向滚动，绝不撑宽外层。
       // 右内边距 16px：长行横向滚到底时不贴右边框（EDITOR_PAD 同时给 textarea 与着色层）。
       const PAD = EDITOR_PAD;
-      const stagePanel = React.createElement(StagePanel, { t, stage, baseUrl: preview, assets, mtimes,
-        onStep: (delta) => stepTo(cursorLine + delta),
-        onPlay: () => (onPlayFrom ? onPlayFrom(target.scene, stage.line) : onStartPreview()),
-        compact: !wide,
-        tray: wide ? { tab: trayTab, setTab: setTrayTab, figureSlot, setFigureSlot: setFigureSlot, insert: insertTray, scenes: others, sceneLabel, labels } : null,
+      const chooseOrJump = {
         onChoose: (choice) => {
           // 目标是本文件内的 label:行 → 光标跳过去；是别的 .txt → 切场景（有未保存修改先确认）
           if (!choice.target) return;
           const labelLine = target.content.split('\n').findIndex((l) => l.trim().startsWith('label:') && l.trim().slice(6).replace(/;.*$/, '').trim() === choice.target);
           if (labelLine >= 0) jumpTo(labelLine + 1); else onSwitch(choice.target);
         },
-        onJump: (scene) => onSwitch(scene) });
+        onJump: (scene) => onSwitch(scene),
+      };
       // 编辑面：聚焦时 1px 细边框高亮（textarea 自身 outline 关掉），不再出现刺眼的粗蓝外框
       const editorBody = React.createElement('div', { style: { display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 180, overflow: 'hidden', borderRadius: '0 8px 8px 0', boxShadow: focused ? `inset 0 0 0 1px ${T.accent}` : undefined } },
         gutter,
         React.createElement('div', { style: { position: 'relative', flex: '1 1 0', minWidth: 0, minHeight: 0, overflow: 'hidden' } },
           React.createElement(HighlightLayer, { text: target.content, current: cursorLine, currentColor: `color-mix(in srgb, ${T.accent} 10%, transparent)`, layerRef }),
           React.createElement('textarea', { ref, spellCheck: false, wrap: 'off', 'aria-label': target.scene,
-            style: { ...style.textarea, position: 'absolute', inset: 0, width: '100%', height: '100%', padding: PAD, borderRadius: '0 8px 8px 0', fontFamily: MONO, fontSize: 12, lineHeight: `${LINE_HEIGHT}px`, resize: 'none', overflow: 'auto', whiteSpace: 'pre', minWidth: 0, maxWidth: '100%', boxSizing: 'border-box',
+            style: { ...style.textarea, position: 'absolute', inset: 0, width: '100%', height: '100%', padding: PAD, borderRadius: '0 8px 8px 0', ...EDITOR_TEXT, resize: 'none', overflow: 'auto', whiteSpace: 'pre', minWidth: 0, maxWidth: '100%', scrollbarGutter: 'stable',
               // 文字透明：看到的是底下着色层；背景透明让当前行高亮透出来；caret 保持可见
               background: 'transparent', color: 'transparent', caretColor: T.label1, WebkitTextFillColor: 'transparent', outline: 'none' },
             value: target.content,
@@ -1273,50 +1259,36 @@ window.__ModuleLoader__.load({
               if (layerRef.current) { layerRef.current.scrollTop = top; layerRef.current.scrollLeft = left; }
             },
             onKeyDown: (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (isDirty && !busy) onSave(false); } } })));
-      // 窄容器（常规侧栏）：上下两张卡片。上方预览卡（白底圆角 + 极浅灰剧场衬底）里的舞台按容器自适应
-      // （width: min(100%, 720px)、max-height clamp(200px, 36vh, 420px)、16:9 居中），控制条与生效资源胶囊在舞台正下方居中；
-      // 卡片之间一条可上下拖动的分隔条（双击恢复默认）；下方编辑器卡占剩余高度（flex:1、min-height 240）并保留自己的双向滚动条。
+      // 分隔条：上下拖动实时调预览卡高度（160~560），双击恢复宽度默认（宽 300 / 窄 220）
       const splitter = React.createElement('div', { role: 'separator', 'aria-orientation': 'horizontal', 'aria-label': t.dragPreview, title: t.dragPreview, tabIndex: -1,
         onDoubleClick: () => setPreviewH(null),
         onMouseDown: (e) => {
           e.preventDefault();
           const startY = e.clientY;
-          const startH = previewRef.current?.getBoundingClientRect().height ?? previewH ?? 300;
-          const onMove = (ev) => setPreviewH(Math.max(120, Math.min(window.innerHeight - 240, startH + ev.clientY - startY)));
+          const startH = previewRef.current?.getBoundingClientRect().height ?? previewHeight;
+          const onMove = (ev) => setPreviewH(Math.max(160, Math.min(560, startH + ev.clientY - startY)));
           const onUp = () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); };
           window.addEventListener('mousemove', onMove); window.addEventListener('mouseup', onUp);
         },
-        style: { flex: 'none', height: 8, margin: '-2px 0', cursor: 'row-resize', display: 'flex', alignItems: 'center', justifyContent: 'center', touchAction: 'none' } },
+        style: { flex: 'none', height: 8, cursor: 'row-resize', display: 'flex', alignItems: 'center', justifyContent: 'center', touchAction: 'none' } },
         React.createElement('span', { style: { width: 36, height: 3, borderRadius: 2, background: T.border } }));
-      const editor = wide
-        // 宽容器：左右分栏，左编辑器 55%，右舞台 45%（≤420px）带托盘
-        ? React.createElement('div', { style: { display: 'flex', flex: '1 1 0', minHeight: 180, marginTop: 8, minWidth: 0, overflow: 'hidden', gap: 10 } },
-            React.createElement('div', { style: { display: 'flex', flex: '1 1 55%', minWidth: 0, minHeight: 0, overflow: 'hidden' } }, editorBody),
-            stageOn && React.createElement('div', { style: { flex: '0 1 45%', minWidth: 0, minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column', width: '100%', maxWidth: 'min(420px, 100%)', boxSizing: 'border-box' } }, stagePanel))
-        : React.createElement('div', { style: { display: 'flex', flexDirection: 'column', flex: '1 1 0', minWidth: 0, minHeight: 0 } },
-            stageOn && React.createElement('div', { ref: previewRef, style: { flex: 'none', display: 'flex', flexDirection: 'column', gap: 6, padding: 10, borderRadius: 12, background: T.card, boxShadow: `0 0 0 1px ${T.border}`, minWidth: 0, overflow: 'hidden' } },
-              React.createElement('div', { style: { borderRadius: 8, padding: 6, background: '#F1F5F9' } },
-                React.createElement(StagePanel, { t, stage, baseUrl: preview, assets, mtimes,
-                  onStep: (delta) => stepTo(cursorLine + delta),
-                  onPlay: () => (onPlayFrom ? onPlayFrom(target.scene, stage.line) : onStartPreview()),
-                  compact: true, stageMaxHeight: previewH ?? undefined,
-                  onChoose: (choice) => {
-                    // 目标是本文件内的 label:行 → 光标跳过去；是别的 .txt → 切场景（有未保存修改先确认）
-                    if (!choice.target) return;
-                    const labelLine = target.content.split('\n').findIndex((l) => l.trim().startsWith('label:') && l.trim().slice(6).replace(/;.*$/, '').trim() === choice.target);
-                    if (labelLine >= 0) jumpTo(labelLine + 1); else onSwitch(choice.target);
-                  },
-                  onJump: (scene) => onSwitch(scene) })),
-              stageOn && splitter),
-            React.createElement('div', { style: { display: 'flex', flex: '1 1 0', minWidth: 0, minHeight: 240, overflow: 'hidden' } }, editorBody));
+      // 统一上下两张卡片：上方预览卡（白底圆角 + 剧场衬底，高度由分隔条控制），下方编辑器卡占剩余高度并保留自己的双向滚动。
+      const editor = React.createElement('div', { style: { display: 'flex', flexDirection: 'column', flex: '1 1 0', minWidth: 0, minHeight: 0, gap: 4 } },
+        stageOn && React.createElement('div', { ref: previewRef, style: { flex: 'none', height: previewHeight, display: 'flex', flexDirection: 'column', padding: 10, borderRadius: 12, background: T.card, boxShadow: `0 0 0 1px ${T.border}`, minWidth: 0, overflow: 'hidden' } },
+          React.createElement('div', { style: { flex: '1 1 auto', minHeight: 0, borderRadius: 8, padding: 6, background: '#F1F5F9', display: 'flex', flexDirection: 'column', alignItems: 'center', minWidth: 0, overflow: 'hidden' } },
+            React.createElement(StagePanel, { t, stage, baseUrl: preview, assets, mtimes,
+              onStep: (delta) => stepTo(cursorLine + delta),
+              onPlay: () => (onPlayFrom ? onPlayFrom(target.scene, stage.line) : onStartPreview()),
+              ...chooseOrJump }))),
+        stageOn && splitter,
+        React.createElement('div', { style: { display: 'flex', flex: '1 1 0', minWidth: 0, minHeight: 220, overflow: 'hidden' } }, editorBody));
 
-      // 工作区：窄栏上下结构时整体可纵向滚动（窗口较矮时下方编辑器不被压扁；预览卡随之滚走，编辑器卡内部自己滚），
-      // 顶栏吸顶仍在；宽栏分栏时保持 overflow hidden（编辑器自己吃剩余高度）。
-      return React.createElement('div', { style: { display: 'flex', flexDirection: 'column', flex: wide ? '1 1 auto' : '0 0 auto', minHeight: wide ? 0 : '100%', minWidth: 0, overflowX: 'hidden', overflowY: wide ? 'hidden' : 'auto', width: '100%', maxWidth: '100%', boxSizing: 'border-box' } },
+      // 工作区：上下卡片结构整体可纵向滚动（窗口较矮时下方编辑器不被压扁；预览卡随之滚走，编辑器卡内部自己滚），顶栏吸顶仍在。
+      return React.createElement('div', { style: { display: 'flex', flexDirection: 'column', flex: '0 0 auto', minHeight: '100%', minWidth: 0, overflowX: 'hidden', overflowY: 'auto', width: '100%', maxWidth: '100%', boxSizing: 'border-box' } },
         bar,
         React.createElement('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, flex: 'none' } },
-          // 顶部插入条：窄栏上下结构时始终显示（没有托盘）；宽栏舞台开着时整行隐藏，入口全在右下角托盘；宽栏舞台收起时回到顶部
-          (!wide || !stageOn) && menus.map((menu) => React.createElement(InsertMenu, { key: menu.key, t, label: menu.label, title: `${t.insert} · ${menu.label}`, items: menu.items, disabled: busy,
+          // 顶部插入条：全尺寸始终显示完整 5 个按钮（没有托盘了）
+          menus.map((menu) => React.createElement(InsertMenu, { key: menu.key, t, label: menu.label, title: `${t.insert} · ${menu.label}`, items: menu.items, disabled: busy,
             empty: menu.choose ? t.noScenes : t.noFiles(menu.key), onPick: (item) => pick(menu, item) }))),
         target.conflict && React.createElement('div', { role: 'alert', style: { flex: 'none', margin: '8px 0 0', padding: '8px 10px', borderRadius: 10, fontSize: 12, lineHeight: 1.5, border: `1px solid ${T.danger}`, background: T.card, color: T.danger } },
           React.createElement('div', { style: { fontWeight: 600 } }, t.conflictTitle),
@@ -1343,7 +1315,7 @@ window.__ModuleLoader__.load({
      * 缺图：文件不在 assets 列表里（或预览没跑）时显示轻量占位标签，不出现浏览器破图图标。
      * 下方：步进条（‹ 上一行 / 下一行 › / ▶ 从此幕试玩）、生效资源状态条（BG / 左 / 中 / 右 / BGM 胶囊）、素材速插托盘（背景 / 立绘 / 音频）。
      */
-    function StagePanel({ t, stage, baseUrl, assets, mtimes, onChoose, onJump, onStep, onPlay, tray, compact = false, stageMaxHeight = null }) {
+    function StagePanel({ t, stage, baseUrl, assets, mtimes, onChoose, onJump, onStep, onPlay }) {
       const resolve = (rel) => {
         if (!rel || !baseUrl) return null;
         const [dir, ...rest] = rel.split('/');
@@ -1359,10 +1331,10 @@ window.__ModuleLoader__.load({
       const hasText = stage.text !== undefined;
       const overlay = stage.choices ? 'choose' : stage.introLines ? 'intro' : stage.nextScene ? 'jump' : null;
       const figureEntries = Object.values(stage.figures);
-      // compact（窄栏上下结构）：画面随容器自适应——width: min(100%, 720px)、max-height clamp(200px, 36vh, 420px)（分隔条拖动时用 stageMaxHeight），
-      // 按 16:9 居中，不再死锁高度留死白
+      // 舞台按预览卡的可用高度反向定尺寸：height: 100% + aspect-ratio 16/9 + max-width: 100%，横向居中——
+      // 拉高卡片时画面等比放大，缩成小方块的问题不再出现（窄卡片下再被 max-width 兜住）。
       const frame = React.createElement('div', { role: 'img', 'aria-label': t.stageLabel(stage.line),
-        style: compact ? { position: 'relative', width: 'min(100%, 720px)', maxHeight: stageMaxHeight ? `${stageMaxHeight}px` : 'clamp(200px, 36vh, 420px)', aspectRatio: '16 / 9', margin: '0 auto', borderRadius: 8, overflow: 'hidden', background: '#111722', flex: 'none' } : { position: 'relative', width: '100%', aspectRatio: '16 / 9', borderRadius: 8, overflow: 'hidden', background: '#111722', flex: 'none' } },
+        style: { position: 'relative', height: '100%', aspectRatio: '16 / 9', maxWidth: '100%', margin: '0 auto', borderRadius: 8, overflow: 'hidden', background: '#111722', flex: 'none' } },
           // 背景层：固定 key=bg，URL 变化只换 src
           bg && React.createElement('img', { key: 'bg', src: bg, alt: '', style: { position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' } }),
           !bg && React.createElement('div', { key: 'bg-empty', style: { position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'rgba(255,255,255,0.25)', fontSize: 11 } }, stage.background ? t.missingAsset(stage.background) : t.noBackground),
@@ -1397,82 +1369,17 @@ window.__ModuleLoader__.load({
         React.createElement(IconButton, { label: t.prevLine, onClick: () => onStep(-1) }, ICONS.back),
         React.createElement(IconButton, { label: t.nextLine, onClick: () => onStep(1) }, ICONS.forward),
         onPlay && React.createElement(Button, { title: t.playFromLine(stage.line), onClick: onPlay, style: { flex: 1 } }, ICONS.play, ' ', t.playFromLineLabel));
-      const pills = React.createElement('div', { style: { display: 'flex', flexWrap: 'wrap', justifyContent: compact ? 'center' : 'flex-start', gap: 4, fontSize: 11, flex: 'none' } },
+      const pills = React.createElement('div', { style: { display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 4, fontSize: 11, flex: 'none' } },
         React.createElement('span', { style: { ...PILL_SOFT, color: stage.background ? T.label1 : T.label3 } }, `BG ${stage.background ? stage.background.split('/').pop() : t.noBackground}`),
         ...figureEntries.map((f) => React.createElement('span', { key: `${f.slot}:${f.file}`, style: PILL_SOFT, title: f.file }, `${slotName[f.slot] ?? f.slot} ${f.file.split('/').pop()}`)),
         stage.bgm && React.createElement('span', { style: PILL_SOFT }, `BGM ${stage.bgm.split('/').pop()}`));
-      if (compact) {
-        // 上下结构：画面居中在上，步进条与资源胶囊在画面正下方居中（同宽 = max 720px）；托盘不显示
-        return React.createElement('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, flex: 'none', minWidth: 0, overflow: 'hidden' } },
-          frame,
-          React.createElement('div', { style: { width: 'min(100%, 720px)', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 6 } }, stepBar, pills));
-      }
-      return React.createElement('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, flex: '1 1 auto', minHeight: 0, minWidth: 0 } },
-        frame,
-        stepBar,
-        pills,
-        // 素材速插托盘
-        tray && React.createElement(AssetTray, { t, assets, baseUrl, mtimes, tray }));
+      // 预览卡内部：舞台按可用高度反向定尺寸（height: 100% + 16:9 + max-width: 100%，横向居中），
+      // 步进条与资源胶囊在舞台正下方居中、与舞台同宽（宽度跟随舞台实测值）
+      return React.createElement(React.Fragment, null, frame, stepBar, pills);
     }
 
     /** 状态条的浅灰圆角胶囊（无硬边框）。 */
     const PILL_SOFT = { padding: '1px 8px', borderRadius: 999, background: T.row, color: T.label1, fontSize: 11, lineHeight: '16px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 180 };
-
-    /**
-    /**
-      * 素材速插托盘：背景 / 立绘 / BGM / 语音 / 分支 五个 Tab。背景与立绘是缩略图网格（背景 16:9，立绘棋盘格），点缩略图在光标处插入对应语句；
-      * 立绘 Tab 带 左 / 中 / 右 槽位预设。BGM / 语音是紧凑列表：小按钮试听、点名称插入 bgm:（或语音 -file）。
-      * 分支 Tab：上半列本文件已有的 label:（点它插入 jumpLabel:），下半列其他场景（点它插入 changeScene:）。
-      */
-    function AssetTray({ t, assets, baseUrl, mtimes, tray }) {
-      const tabs = [['background', t.background], ['figure', t.figure], ['bgm', t.bgm], ['vocal', t.vocal], ['branch', t.branch]];
-      const tab = tray.tab;
-      const thumb = (rel, style) => {
-        const [dir, ...rest] = rel.split('/');
-        const url = assets[dir]?.includes(rest.join('/')) ? assetUrl(baseUrl, rel, mtimes?.[rel]) : null;
-        return url
-          ? React.createElement('img', { src: url, alt: '', loading: 'lazy', style: { width: '100%', height: '100%', objectFit: 'cover', display: 'block' } })
-          : React.createElement('span', { title: t.needPreview, style: { display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', height: '100%', color: T.label3 } }, ICONS.image);
-      };
-      const grid = (files, dir, aspect, style, onPick) => React.createElement('div', { style: { display: 'grid', gridTemplateColumns: `repeat(auto-fill, minmax(${aspect === '16 / 9' ? 72 : 44}px, 1fr))`, gap: 4, overflowY: 'auto', maxHeight: 150, minHeight: 48 } },
-        files.length === 0
-          ? React.createElement('div', { style: { ...style.muted, fontSize: 11, padding: 4 } }, t.noFiles(dir))
-          : files.map((file) => React.createElement('button', { key: file, type: 'button', title: file, onClick: () => onPick(file),
-              style: { aspectRatio: aspect, padding: 0, border: `1px solid ${T.border}`, borderRadius: 6, overflow: 'hidden', cursor: 'pointer', background: dir === 'figure' ? CHECKER.backgroundColor : T.card, ...style } },
-            thumb(`${dir}/${file}`))));
-      const list = (kind) => {
-        const files = assets[kind] ?? [];
-        return files.length === 0
-          ? React.createElement('div', { style: { ...style.muted, fontSize: 11, padding: 4 } }, t.noFiles(kind))
-          : React.createElement('div', { style: { overflowY: 'auto', maxHeight: 150, minHeight: 48, display: 'flex', flexDirection: 'column', gap: 2 } },
-            files.map((file) => React.createElement('div', { key: `${kind}/${file}`, style: { display: 'flex', alignItems: 'center', gap: 4, padding: '2px 4px', borderRadius: 6, background: T.row, minWidth: 0 } },
-              React.createElement(AudioButton, { key: `${kind}/${file}:${mtimes?.[`${kind}/${file}`] ?? ''}`, url: assets[kind]?.includes(file) ? assetUrl(baseUrl, `${kind}/${file}`, mtimes?.[`${kind}/${file}`]) : null, t, compact: true }),
-              React.createElement('button', { type: 'button', title: `${t.insert} · ${file}`, onClick: () => tray.insert[kind](file),
-                style: { flex: 1, minWidth: 0, textAlign: 'left', font: 'inherit', fontSize: 11, border: 'none', background: 'transparent', color: T.label1, cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', padding: 0 } }, file))));
-      };
-      const entry = (key, title, text, onClick) => React.createElement('button', { key, type: 'button', title, onClick,
-        style: { display: 'block', width: '100%', textAlign: 'left', padding: '3px 8px', border: 'none', borderRadius: 6, background: 'transparent', color: T.label1, font: 'inherit', fontSize: 11, cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, text);
-      const branch = () => React.createElement('div', { style: { overflowY: 'auto', maxHeight: 150, minHeight: 48, display: 'flex', flexDirection: 'column', gap: 2 } },
-        React.createElement('div', { style: { ...style.label, padding: '2px 8px 0' } }, t.branchLabels),
-        (tray.labels ?? []).length === 0
-          ? React.createElement('div', { style: { ...style.muted, fontSize: 11, padding: '2px 8px' } }, t.noLabels)
-          : tray.labels.map((label) => entry(`l:${label}`, t.jumpTo(label), `↳ ${label}`, () => tray.insert.label(label))),
-        React.createElement('div', { style: { ...style.label, padding: '6px 8px 0' } }, t.branchScenes),
-        (tray.scenes ?? []).length === 0
-          ? React.createElement('div', { style: { ...style.muted, fontSize: 11, padding: '2px 8px' } }, t.noScenes)
-          : tray.scenes.map((scene) => entry(`s:${scene}`, t.jumpTo(scene), `→ ${tray.sceneLabel(scene)} · ${scene}`, () => tray.insert.scene(scene))));
-      return React.createElement('div', { style: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column', gap: 6, padding: 6, borderRadius: 8, background: T.card, border: `1px solid ${T.border}`, minWidth: 0, overflow: 'hidden' } },
-        React.createElement('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4, flex: 'none' } },
-          tabs.map(([key, label]) => React.createElement('button', { key, type: 'button', role: 'tab', 'aria-selected': tab === key, onClick: () => tray.setTab(key),
-            style: { padding: '2px 8px', font: 'inherit', fontSize: 11, border: 'none', borderRadius: 999, cursor: 'pointer', background: tab === key ? T.row : 'transparent', color: tab === key ? T.label1 : T.label2, fontWeight: tab === key ? 600 : 400 } }, label)),
-          tab === 'figure' && ['left', 'center', 'right'].map((slot) => React.createElement('button', { key: slot, type: 'button', title: `${t.slot} ${slot}`, onClick: () => tray.setFigureSlot(slot),
-            style: { padding: '2px 7px', font: 'inherit', fontSize: 11, border: `1px solid ${tray.figureSlot === slot ? T.accent : T.border}`, borderRadius: 999, cursor: 'pointer', background: tray.figureSlot === slot ? T.row : 'transparent', color: tray.figureSlot === slot ? T.accent : T.label2 } }, slotName[slot]))),
-        tab === 'background' && grid(assets.background ?? [], 'background', '16 / 9', {}, (file) => tray.insert.background(file)),
-        tab === 'figure' && grid(assets.figure ?? [], 'figure', '3 / 4', { backgroundImage: CHECKER.backgroundImage, backgroundSize: '8px 8px' }, (file) => tray.insert.figure(file)),
-        tab === 'bgm' && list('bgm'),
-        tab === 'vocal' && list('vocal'),
-        tab === 'branch' && branch());
-    }
 
     function Panel({ sessionId, files, locale, commands, fileUpload, sidebarRight, useTabInfo }) {
       const t = strings(locale);

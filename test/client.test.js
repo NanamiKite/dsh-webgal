@@ -234,10 +234,22 @@ test('the outline editor renders every story field on two-row character cards an
   assert.match(script, /display:flex;flex-direction:column;flex:0 0 auto;min-height:100%;min-width:0;overflow-x:hidden;overflow-y:auto/, 'narrow script view: the workspace scrolls vertically (clips horizontally) so the editor is never squashed in a short window');
   assert.match(script, /flex-direction:column;flex:0 0 auto;min-height:100%;min-width:0;overflow-x:hidden;overflow-y:auto[^"]*"><div style="position:sticky[\s\S]*?<div style="display:flex;flex:1 1 auto;min-width:0;min-height:180px;overflow:hidden[^"]*"><div aria-hidden="true"/, 'narrow container: stacked layout, stage hidden, editor takes full width with the gutter on the left; every level clips');
   assert.match(script, /title="显示舞台"/, 'the stage toggle sits in the bar and offers to show it when the panel is narrow');
-  // 编辑区：关软换行，每条逻辑行 1 行高；透明 textarea 叠在同字体 / 同内边距 / 同行高的着色层上
+  // 编辑区：关软换行，每条逻辑行 1 行高；透明 textarea 叠在着色层上——两者的排版参数逐项相同（CJK 回退也在字体栈里，防重影）
   assert.match(script, /<textarea[^>]*wrap="off"[^>]*white-space:pre/, 'soft wrap is off so gutter numbers stay 1:1 with logical lines');
-  assert.match(script, /<pre aria-hidden="true" style="[^"]*padding:10px 16px 10px 8px;[^"]*font-size:12px;line-height:20px;white-space:pre/, 'the highlight layer shares font, size, line height and padding with the textarea');
-  assert.match(script, /<textarea[^>]*padding:10px 16px 10px 8px;[^"]*font-size:12px;line-height:20px/, 'textarea padding/line-height match the layer');
+  const preStyle = /<pre aria-hidden="true" style="([^"]*)"/.exec(script)?.[1] ?? '';
+  const taStyle = /<textarea[^>]*style="([^"]*)"/.exec(script)?.[1] ?? '';
+  const EXPECTED_FONT = "ui-monospace, SFMono-Regular, Menlo, Consolas, &#x27;PingFang SC&#x27;, &#x27;Microsoft YaHei&#x27;, monospace";
+  for (const [name, style] of [['pre', preStyle], ['textarea', taStyle]]) {
+    assert.ok(style.includes(`font-family:${EXPECTED_FONT}`), `${name}: explicit monospace + CJK font stack`);
+    assert.match(style, /(^|;)font-size:12px/, `${name}: font-size 12`);
+    assert.match(style, /(^|;)line-height:20px/, `${name}: line-height 20`);
+    assert.match(style, /(^|;)letter-spacing:0/, `${name}: letter-spacing 0`);
+    assert.match(style, /font-variant-ligatures:none/, `${name}: ligatures off`);
+    assert.match(style, /tab-size:2/, `${name}: tab-size 2`);
+    assert.match(style, /padding:10px 16px 10px 8px/, `${name}: shared padding`);
+    assert.match(style, /scrollbar-gutter:stable/, `${name}: stable scrollbar gutter (no width jump when the scrollbar appears)`);
+  }
+  assert.match(taStyle, /box-sizing:border-box/, 'textarea: border-box');
   assert.match(script, /<textarea[^>]*style="[^"]*background:transparent;color:transparent;[^"]*"/, 'textarea text is transparent (the layer shows through)');
   assert.match(script, /<textarea[^>]*style="[^"]*caret-color:var\(--dsw-alias-label-primary[^"]*"/, 'caret stays visible');
   // 语法着色：说话人琥珀加粗（本用例的 WebGAL:Hi 是对话）；注释斜体见舞台用例
@@ -356,82 +368,73 @@ test('the script editor shows a cursor-following stage beside the editor when th
   assert.match(dialogue, /title="上一行"/);
   assert.match(dialogue, /title="下一行"/);
   assert.match(dialogue, /title="从第 6 行开始试玩"[^>]*>.*?从此行试玩<\/button>/, 'play-from-line button under the stage names the line');
-  // 素材托盘：五个 Tab + 背景 16:9 缩略图网格；点缩略图插入裸文件名（不带 figure/ bgm/ 目录前缀）
-  assert.match(dialogue, /role="tab" aria-selected="true"[^>]*>背景<\/button>.*?role="tab"[^>]*>立绘<\/button>.*?role="tab"[^>]*>BGM<\/button>.*?role="tab"[^>]*>语音<\/button>.*?role="tab"[^>]*>分支<\/button>/, 'tray tabs: 背景 / 立绘 / BGM / 语音 / 分支');
-  assert.match(dialogue, /<button type="button" title="night_sky\.jpg"[^>]*style="[^"]*aspect-ratio:16 ?\/ ?9[^"]*"><img src="http:\/\/127\.0\.0\.1:7904\/game\/background\/night_sky\.jpg"/, 'background thumbnails are 16:9 insert buttons');
+  // 插入路径写相对资源目录的裸路径（不带 figure/ bgm/ 目录前缀）
   assert.match(src, /statement: \(f\) => `changeBg:\$\{f\} -next;`/, 'background insert is a bare dir-relative path');
-  assert.match(src, /`changeFigure:\$\{file\}\$\{figureSlot === 'left' \? ' -left'/, 'figure insert is a bare dir-relative path');
+  assert.match(src, /statement: \(f\) => `changeFigure:\$\{f\} -left;`/, 'figure insert is a bare dir-relative path');
   assert.match(src, /statement: \(f\) => `bgm:\$\{f\};`/, 'bgm insert is a bare dir-relative path');
   assert.doesNotMatch(src, /changeBg:background\/\$\{f\}|changeFigure:figure\/\$\{file\}|bgm:bgm\/\$\{f\}/, 'no doubled directory prefix in inserted statements');
-  // 舞台开着：顶部插入条整行隐藏（连 + 分支 也不留），全在托盘
-  for (const label of ['背景', '立绘', 'BGM', '语音', '分支']) assert.doesNotMatch(dialogue, new RegExp(`title="插入 · ${label}"`), `no top-bar + ${label} while the stage is on`);
-  // 分支 Tab：本文件 label 列表 + 其他场景列表
-  const branchTab = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 1000, 12: true, 13: false, 14: 5, 15: 'branch', 16: 'left', 17: null });
-  assert.match(branchTab, /本文件的 label[\s\S]*?<button type="button" title="跳到 label_a"[^>]*>↳ label_a<\/button>/, 'labels in this file insert jumpLabel:');
-  assert.match(branchTab, /其他场景[\s\S]*?<button type="button" title="跳到 start\.txt"[^>]*>→ start · start\.txt<\/button>/, 'other scenes insert changeScene:');
-  // 第 6 行：choose → 选项按钮；目标是本文件 label → 点它跳行，目标是别的 .txt → 切场景
+  // 全尺寸统一上下双卡片：没有托盘（role="tab" 不出现），顶部始终保留完整 5 个插入按钮
+  assert.doesNotMatch(dialogue, /role="tab"/, 'no asset tray any more');
+  assert.doesNotMatch(src, /function AssetTray\(/, 'the tray component is gone');
+  for (const label of ['背景', '立绘', 'BGM', '语音', '分支']) assert.match(dialogue, new RegExp(`title="插入 · ${label}"`), `top strip keeps + ${label} at 1000px`);
+  // 第 7 行：choose → 选项按钮；目标是本文件 label → 点它跳行，目标是别的 .txt → 切场景
   const choose = render(content, 7);
   assert.match(choose, /<button type="button" title="跳到 label_a"[^>]*>去天台<\/button>/, 'a label target is clickable in place');
   assert.match(choose, /<button type="button" title="跳到 chapter2\.txt"[^>]*>留在教室<\/button>/, 'a scene target is clickable too');
   assert.doesNotMatch(choose, /<span style="white-space:pre-wrap[^"]*">今天天气真好/, 'no dialogue box on a choose line');
-  // 第 7 行：label → 纯演出，无对话框，构图可见
+  // 第 8 行：label → 纯演出，无对话框，构图可见
   assert.doesNotMatch(render(content, 8), /<span style="white-space:pre-wrap[^"]*">今天天气真好|title="跳到 label_a"/, 'a label line shows the composition only');
-  // 第 8 行：intro
+  // 第 9 行：intro
   assert.match(render(content, 9), /第一行<\/div><div>第二行/, 'intro lines render centred on a dark overlay');
-  // 第 9 行：changeScene
+  // 第 10 行：changeScene
   assert.match(render(content, 10), /→ chapter2\.txt/, 'a jump hint names the next scene');
-  // 第 10 行：引用不存在的立绘 → 缺图占位，不是破图
+  // 第 11 行：引用不存在的立绘 → 缺图占位，不是破图
   const missing = render(content, 11);
   assert.doesNotMatch(missing, /src="[^"]*missing\.png"/, 'no broken <img> for a missing file');
   assert.match(missing, /缺图 figure\/missing\.png/, 'a lightweight placeholder names the missing file');
   assert.doesNotMatch(missing, /src="[^"]*soyo\.png"/, 'the left slot was replaced by the missing figure');
-  // 立绘 Tab：棋盘格缩略图 + 左 / 中 / 右 槽位预设开关；音频 Tab：紧凑列表带试听钮
-  const figuresTab = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 1000, 12: true, 13: false, 14: 5, 15: 'figure', 16: 'right', 17: null });
-  assert.match(figuresTab, /role="tab" aria-selected="true"[^>]*>立绘<\/button>/);
-  assert.match(figuresTab, /title="槽位 right"[^>]*style="[^"]*border:1px solid var\(--dsw-alias-brand-primary[^"]*\)[^"]*color:var\(--dsw-alias-brand-primary[^"]*\)[^"]*">右<\/button>/, 'the chosen slot is highlighted');
-  assert.match(figuresTab, /<button type="button" title="soyo\.png"[^>]*style="[^"]*aspect-ratio:3 ?\/ ?4[^"]*conic-gradient[^"]*"><img src="http:\/\/127\.0\.0\.1:7904\/game\/figure\/soyo\.png"/, 'figure thumbnails are 3:4 on a checkerboard');
-  const bgmTab = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 1000, 12: true, 13: false, 14: 5, 15: 'bgm', 16: 'left', 17: null });
-  assert.match(bgmTab, /title="插入 · after_school\.wav"[^>]*>after_school\.wav<\/button>/, 'bgm rows: file name inserts on click');
-  assert.match(bgmTab, /title="试听"[^>]*>/, 'bgm rows carry a compact preview button');
-  const vocalTab = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 1000, 12: true, 13: false, 14: 5, 15: 'vocal', 16: 'left', 17: null });
-  assert.match(vocalTab, /role="tab" aria-selected="true"[^>]*>语音<\/button>/, '语音 is its own tab, not hidden inside audio');
-  // 窄容器：舞台自动收起，编辑器满宽；顶部工具条恢复完整 5 个插入按钮（浮层左对齐），顶栏提供显示
-  const narrow = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 500, 12: true, 13: false, 14: 0, 15: 'background', 16: 'left', 17: null });
-  assert.doesNotMatch(narrow, /aria-label="第 1 行的舞台"/, 'no stage when narrow');
-  assert.match(narrow, /title="显示舞台"/);
-  for (const label of ['背景', '立绘', 'BGM', '语音', '分支']) assert.match(narrow, new RegExp(`title="插入 · ${label}"`), `top-bar + ${label} is back when the stage is hidden`);
+  // 浮层左对齐不溢出
   assert.match(src, /position: 'absolute', top: '100%', left: 0, right: 'auto', zIndex: 3/, 'insert popovers are left-aligned and never spill to the left');
-  // 横向溢出防护：编辑区根、左右两栏、编辑器包装层都 min-width:0 + overflow:hidden；右栏 max-width 不超过 100%
-  assert.match(src, /minHeight: 180, marginTop: 8, minWidth: 0, overflow: 'hidden', gap: 10 \}/, 'wide editor root clips');
-  assert.match(src, /flex: '1 1 55%', minWidth: 0, minHeight: 0, overflow: 'hidden' \}/, 'wide left column clips');
+  // 横向溢出防护：工作区 / 编辑器卡 / 编辑面 / 滚动包装层 / textarea 全部 min-width:0 + 裁切
   assert.match(src, /display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 180, overflow: 'hidden', borderRadius: '0 8px 8px 0', boxShadow: focused \? `inset 0 0 0 1px \$\{T\.accent\}` : undefined \} \},\s*gutter,/, 'editor body wrapper clips (and carries the focus ring)');
   assert.match(src, /position: 'relative', flex: '1 1 0', minWidth: 0, minHeight: 0, overflow: 'hidden' \}/, 'editor scroll wrapper clips');
-  assert.match(src, /maxWidth: 'min\(420px, 100%\)', boxSizing: 'border-box'/, 'right column never exceeds its container');
-  assert.match(src, /whiteSpace: 'pre', minWidth: 0, maxWidth: '100%', boxSizing: 'border-box',/, 'textarea itself is capped at 100%');
+  assert.match(src, /whiteSpace: 'pre', minWidth: 0, maxWidth: '100%', scrollbarGutter: 'stable',/, 'textarea itself is capped at 100%');
   assert.match(src, /const EDITOR_PAD = '10px 16px 10px 8px';/, 'editor keeps a 16px right padding so long lines never touch the border');
-  // 窄栏（< 960，常规侧栏）：上下两张卡片——上方预览卡（白底圆角 + 剧场衬底）里的舞台自适应（width: min(100%,720px)、max-height clamp、16:9 居中），
-  // 控件与资源胶囊在画面正下方居中（同宽）；卡片间一条可拖动分隔条（双击恢复）；下方编辑器卡 flex:1、min-height 240，保留自己的滚动
+  assert.match(src, /const EDITOR_TEXT = \{ fontFamily: MONO, fontSize: 12, lineHeight: `\$\{LINE_HEIGHT\}px`, letterSpacing: '0', fontVariantLigatures: 'none', tabSize: 2, boxSizing: 'border-box' \}/, 'one shared text-metrics object feeds both layers');
+  assert.match(src, /const MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, 'PingFang SC', 'Microsoft YaHei', monospace";/, 'the font stack carries explicit CJK fallbacks so <textarea> and <pre> never diverge on Chinese glyphs');
+  // 统一上下双卡片：上方预览卡（白底圆角 + 剧场衬底，高度由分隔条控制），舞台按高度反向定尺寸（height:100% + 16:9 + max-width:100%，居中），
+  // 控件与资源胶囊在舞台正下方居中；下方编辑器卡 flex:1、min-height 220，保留自己的滚动
+  const CARD = '<div style="[^"]*flex:none;[^"]*border-radius:12px;[^"]*background:var\\(--dsw-alias-bg-layer-1[^"]*\\)[^"]*"><div style="[^"]*border-radius:8px;[^"]*background:#F1F5F9[^"]*"><div role="img" aria-label="第 6 行的舞台" style="position:relative;height:100%;aspect-ratio:16 ?\\/ ?9;max-width:100%;margin:0 auto';
   const stacked = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 500, 12: true, 13: false, 14: 5, 15: 'background', 16: 'left', 17: true, 18: null, 19: false });
-  assert.match(stacked, /<div style="[^"]*flex:none;[^"]*border-radius:12px;[^"]*background:var\(--dsw-alias-bg-layer-1[^"]*\)[^"]*"><div style="border-radius:8px;padding:6px;background:#F1F5F9"><div style="display:flex;flex-direction:column;gap:6px;flex:none;min-width:0;overflow:hidden"><div role="img" aria-label="第 6 行的舞台" style="position:relative;width:min\(100%, 720px\);max-height:clamp\(200px, 36vh, 420px\);aspect-ratio:16 ?\/ ?9;margin:0 auto/, 'stacked: white preview card with a theatre backdrop; the stage adapts (≤720px, clamp height, 16:9, centred) instead of a fixed 220px');
-  assert.match(stacked, /<div style="width:min\(100%, 720px\);margin:0 auto;display:flex;flex-direction:column;gap:6px"><div style="display:flex;align-items:center;gap:6px;flex:none">/, 'stacked: step bar is centred under the stage at the stage width');
-  assert.match(stacked, /justify-content:center;gap:4px;font-size:11px;flex:none"><span style="[^"]*">BG night_sky\.jpg<\/span>/, 'stacked: effective-asset pills sit centred under the stage');
+  assert.match(stacked, new RegExp(CARD), 'narrow: white preview card + theatre backdrop; the stage is sized from the available height (no fixed 220px, no min(100%,720px) cap)');
+  assert.match(stacked, /flex:none;height:220px;display:flex;flex-direction:column/, 'narrow default preview height is 220px');
+  assert.match(stacked, /justify-content:center;gap:4px;font-size:11px;flex:none"><span style="[^"]*">BG night_sky\.jpg<\/span>/, 'effective-asset pills are centred under the stage');
   assert.match(stacked, /title="上一行"/);
-  assert.match(stacked, /title="从第 6 行开始试玩"[^>]*>.*?从此行试玩/, 'stacked: play-from-line button in the centred control row');
-  assert.match(stacked, /role="separator" aria-orientation="horizontal" aria-label="拖动调整预览高度 · 双击恢复默认"[^>]*cursor:row-resize/, 'stacked: a draggable splitter sits between the two cards');
-  assert.match(stacked, /<div style="display:flex;flex:1 1 0;min-width:0;min-height:240px;overflow:hidden"><div style="display:flex;flex:1 1 auto;min-width:0;min-height:180px;overflow:hidden/, 'stacked: editor card takes the remaining height (min 240) and keeps its own scroll');
-  assert.doesNotMatch(stacked, /role="tab"/, 'no asset tray in the stacked layout');
-  for (const label of ['背景', '立绘', 'BGM', '语音', '分支']) assert.match(stacked, new RegExp(`title="插入 · ${label}"`), `stacked: top-bar + ${label} is present`);
-  assert.match(stacked, /title="收起舞台"/, 'manual toggle wins over the width heuristic');
-  // 分隔条拖出的高度覆盖 clamp；双击恢复为 null
+  assert.match(stacked, /title="从第 6 行开始试玩"[^>]*>.*?从此行试玩/, 'play-from-line button in the centred control row');
+  assert.match(stacked, /role="separator" aria-orientation="horizontal" aria-label="拖动调整预览高度 · 双击恢复默认"[^>]*cursor:row-resize/, 'a draggable splitter sits between the two cards');
+  assert.match(stacked, /<div style="display:flex;flex:1 1 0;min-width:0;min-height:220px;overflow:hidden"><div style="display:flex;flex:1 1 auto;min-width:0;min-height:180px;overflow:hidden/, 'editor card takes the remaining height (min 220) and keeps its own scroll');
+  for (const label of ['背景', '立绘', 'BGM', '语音', '分支']) assert.match(stacked, new RegExp(`title="插入 · ${label}"`), `narrow: top strip + ${label} is present`);
+  assert.match(stacked, /title="收起舞台"/, 'manual toggle wins over the width default');
+  // 宽容器（1000 / 1400）也是同一套上下卡片：不再切左右分栏；默认高度 300；顶部 5 个按钮在
+  const wideStacked = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 1400, 12: true, 13: false, 14: 5, 15: 'background', 16: 'left', 17: null, 18: null, 19: false });
+  assert.match(wideStacked, new RegExp(CARD), '1400px: same stacked cards');
+  assert.match(wideStacked, /flex:none;height:300px;display:flex;flex-direction:column/, 'wide default preview height is 300px');
+  assert.doesNotMatch(wideStacked, /flex: '1 1 55%'|maxWidth: 'min\(420px/, 'no side-by-side column any more');
+  for (const label of ['背景', '立绘', 'BGM', '语音', '分支']) assert.match(wideStacked, new RegExp(`title="插入 · ${label}"`), `wide: top strip keeps + ${label}`);
+  // 拖出的高度直接成为卡片高度；超出范围被钳制到 160~560；双击恢复默认
   const dragged = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 500, 12: true, 13: false, 14: 5, 15: 'background', 16: 'left', 17: true, 18: 333, 19: false });
-  assert.match(dragged, /max-height:333px;aspect-ratio:16 ?\/ ?9/, 'a dragged height replaces the clamp');
+  assert.match(dragged, /flex:none;height:333px;display:flex;flex-direction:column/, 'a dragged height becomes the card height');
+  const clamped = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 500, 12: true, 13: false, 14: 5, 15: 'background', 16: 'left', 17: true, 18: 9999, 19: false });
+  assert.match(clamped, /flex:none;height:560px;display:flex;flex-direction:column/, 'the height is clamped to 560');
+  // 收起舞台：预览卡与分隔条一起消失，编辑器占满
+  const collapsed = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 1400, 12: true, 13: false, 14: 5, 15: 'background', 16: 'left', 17: false, 18: null, 19: false });
+  assert.doesNotMatch(collapsed, /role="img" aria-label="第 6 行的舞台"|role="separator"/, 'collapsed: no preview card, no splitter');
+  assert.match(collapsed, /title="显示舞台"/);
   // 聚焦：textarea 关 outline，编辑面用 1px 细边框高亮（这里是未聚焦态：没有 inset box-shadow）
   assert.match(stacked, /outline:none/, 'textarea outline is off');
   assert.match(src, /onDoubleClick: \(\) => setPreviewH\(null\)/, 'double-click on the splitter resets the preview height');
   assert.match(src, /boxShadow: focused \? `inset 0 0 0 1px \$\{T\.accent\}` : undefined/, 'focus shows as a 1px accent ring on the editor face, not a thick outline');
-  // 宽栏（>= 960）舞台开着：顶部插入条隐藏，托盘在
-  for (const label of ['背景', '立绘', 'BGM', '语音', '分支']) assert.doesNotMatch(dialogue, new RegExp(`title="插入 · ${label}"`), `wide + stage on: no top-bar + ${label}`);
-  assert.match(dialogue, /role="tab"/, 'wide + stage on: the tray is present');
+  assert.match(src, /Math\.max\(160, Math\.min\(560, startH \+ ev\.clientY - startY\)\)/, 'the splitter clamps the preview height to 160–560');
 });
 
 test('tokenizeLine splits a line into semantic tokens that concatenate back to the exact source', () => {
@@ -537,9 +540,8 @@ test('static review guards: theme tokens exist, one grid only in the wide branch
   assert.doesNotMatch(src, /changeBg:background\/\$\{f\}|changeFigure:figure\/\$\{file\}|bgm:bgm\/\$\{f\}/, 'no doubled directory prefix');
   // 单列是默认布局；grid 只出现在“宽容器且在概览”的分支与素材托盘的缩略图网格里
   const grids = src.split('\n').filter((line) => /gridTemplateColumns/.test(line));
-  assert.equal(grids.length, 2, 'two grids: the asset tray thumbnail grid and the wide overview branch');
-  assert.match(grids[0], /repeat\(auto-fill, minmax\(/, 'the tray grid is the first one');
-  assert.match(grids[1], /wide \? \{/);
+  assert.equal(grids.length, 1, 'single grid: the wide overview branch (the tray is gone)');
+  assert.match(grids[0], /wide \? \{/);
   assert.match(src, /const wide = width >= WIDE_WIDTH && view === 'overview'/);
   assert.match(src, /aspectRatio: '16 \/ 9'/, 'game frame keeps the 16:9 aspect instead of stretching');
   assert.ok(!/action: start/.test(src), 'copy does not leak tool argument syntax');
