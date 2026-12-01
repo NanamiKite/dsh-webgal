@@ -68,6 +68,8 @@ window.__ModuleLoader__.load({
         save: '保存', cancel: '取消', unsaved: '有未保存的修改',
         deleteChapter: '删除章节',
         scriptEditor: '脚本编辑', preview: '预览', help: '语法速查', collapse: '收起',
+        showStage: '显示舞台', hideStage: '收起舞台', stageLabel: (line) => `第 ${line} 行的舞台`, noBackground: '无背景',
+        missingAsset: (file) => `缺图 ${file}`, jumpTo: (target) => `跳到 ${target}`, noTarget: '未指定去向',
         // 语法速查浮层：[语句, 说明]。全部是 docs.openwebgal.com 与 linter 都认的写法
         helpLines: () => [
           ['说话人:文本;', '对话；每条语句以分号结尾，资源写 game/ 下的相对路径'],
@@ -120,6 +122,8 @@ window.__ModuleLoader__.load({
         save: 'Save', cancel: 'Cancel', unsaved: 'Unsaved changes',
         deleteChapter: 'Delete chapter',
         scriptEditor: 'Script editor', preview: 'Preview', help: 'Syntax cheat sheet', collapse: 'Collapse',
+        showStage: 'Show stage', hideStage: 'Hide stage', stageLabel: (line) => `Stage at line ${line}`, noBackground: 'No background',
+        missingAsset: (file) => `Missing ${file}`, jumpTo: (target) => `Go to ${target}`, noTarget: 'No target',
         helpLines: () => [
           ['Speaker:Text;', 'dialogue; every statement ends with a semicolon, assets are paths under game/'],
           ['changeBg:background/x.jpg -next;', 'background; -next runs the next statement at once'],
@@ -169,6 +173,70 @@ window.__ModuleLoader__.load({
     };
 
     const describe = (error) => error?.message ?? String(error);
+
+    /**
+     * 光标跟随舞台的状态推导。与 src/stage.js 的 deriveStageState 同源：浏览器半侧的 loader 只注入 react，
+     * 不能 import 宿主的 ESM 模块，所以这里保留一份逐字拷贝（KNOWN_COMMANDS / parseChooseOptions 也按 parser.js 内联）；
+     * test/client.test.js 用同一组用例比对两边的输出。
+     */
+    const STAGE_COMMANDS = new Set(['applyStyle', 'bgm', 'callScene', 'callSteam', 'changeBg', 'changeFigure', 'changeFigureDiff',
+      'changeScene', 'character', 'choose', 'filmMode', 'getUserInput', 'intro', 'jumpLabel', 'label',
+      'miniAvatar', 'pixiInit', 'pixiPerform', 'playEffect', 'playVideo', 'say', 'setAnimation',
+      'setTempAnimation', 'setTextbox', 'setTransform', 'setTransition', 'setVar', 'unlockBgm', 'unlockCg', 'wait']);
+    const DIR_OF = { changeBg: 'background', changeFigure: 'figure', bgm: 'bgm' };
+    const stageIndexOf = (text, targets, from = 0) => { for (let i = from; i < text.length; i += 1) { if (text[i] === '\\') { i += 1; continue; } if (targets.includes(text[i])) return i; } return -1; };
+    const stageSplit = (rest) => { const content = []; const args = []; let inArgs = false; for (const token of rest.trim().split(/\s+/)) { if (token === '') continue; if (!inArgs && token.length > 1 && token.startsWith('-')) inArgs = true; (inArgs ? args : content).push(token); } return { content: content.join(' '), args }; };
+    const stageParseLine = (raw, index) => {
+      const text = raw.trim();
+      if (text === '' || text.startsWith(';') || text.startsWith('//')) return null;
+      const semi = stageIndexOf(text, [';']);
+      const body = (semi < 0 ? text : text.slice(0, semi)).trim();
+      if (body === '') return null;
+      const colon = stageIndexOf(body, [':']);
+      const head = colon < 0 ? '' : body.slice(0, colon).trim();
+      const rest = colon < 0 ? body : body.slice(colon + 1);
+      const { content, args } = stageSplit(rest);
+      const base = { line: index + 1, raw: text };
+      if (STAGE_COMMANDS.has(head)) return { ...base, kind: 'command', command: head, content, args };
+      return { ...base, kind: 'dialogue', speaker: head, content, args };
+    };
+    const stageFlags = (args) => Object.fromEntries(args.filter((a) => a.startsWith('-')).map((a) => { const eq = a.indexOf('='); return eq < 0 ? [a.slice(1), true] : [a.slice(1, eq), a.slice(eq + 1)]; }));
+    const stageChoose = (content) => content.split(/(?<!\\)\|/).map((raw) => { const colon = stageIndexOf(raw, [':']); if (colon < 0) return { raw: raw.trim(), text: raw.trim(), target: '' }; let text = raw.slice(0, colon).trim(); const target = raw.slice(colon + 1).trim(); const arrow = text.lastIndexOf('->'); if (arrow >= 0) text = text.slice(arrow + 2).trim(); return { raw: raw.trim(), text, target }; });
+    function deriveStageState(scriptText, cursorLine) {
+      const lines = String(scriptText ?? '').replace(/^\uFEFF/, '').split(/\r?\n/);
+      const current = Math.max(0, Math.min(cursorLine ?? 0, lines.length - 1));
+      let background = null;
+      let bgm = null;
+      const figures = new Map();
+      let now = null;
+      for (let i = 0; i <= current; i += 1) {
+        const s = stageParseLine(lines[i], i);
+        if (!s) continue;
+        if (s.kind === 'command') {
+          const flags = stageFlags(s.args);
+          if (s.command === 'changeBg') background = s.content === '' || s.content === 'none' ? null : `${DIR_OF.changeBg}/${s.content}`;
+          else if (s.command === 'bgm') bgm = s.content === '' || s.content === 'none' ? null : `${DIR_OF.bgm}/${s.content}`;
+          else if (s.command === 'changeFigure') {
+            const slot = flags.left ? 'left' : flags.right ? 'right' : 'center';
+            const key = typeof flags.id === 'string' && flags.id !== '' ? flags.id : slot;
+            if (s.content === '' || s.content === 'none') figures.delete(key); else figures.set(key, { file: `${DIR_OF.changeFigure}/${s.content}`, slot });
+          }
+          if (i !== current) continue;
+        } else if (i !== current) continue;
+        now = s;
+      }
+      const line = current + 1;
+      const cur = now && now.line === line ? now : null;
+      const base = { line, background, figures: Object.fromEntries(figures), bgm };
+      if (!cur) return base;
+      if (cur.kind === 'command') {
+        if (cur.command === 'choose') return { ...base, choices: stageChoose(cur.content) };
+        if (cur.command === 'intro') return { ...base, introLines: cur.content.split('|').map((s) => s.trim()).filter(Boolean) };
+        if (cur.command === 'changeScene') return { ...base, nextScene: cur.content };
+        return base;
+      }
+      return { ...base, speaker: cur.speaker, text: cur.content };
+    }
 
     /**
      * 内容指纹，与 Host 的 src/hash.js 逐字等价（UTF-8 字节的 FNV-1a 32 位 + 字节长度）。
@@ -355,6 +423,7 @@ window.__ModuleLoader__.load({
       back: icon('M10 3 5 8l5 5'),
       up: icon('M4 10l4-4 4 4'),
       help: icon('M6 6a2 2 0 1 1 3 1.7c-.6.4-1 .8-1 1.5M8 11.6v.2'),
+      stage: icon('M2.5 3.5h11v7h-11zM5 13h6'),
       check: icon('M3 8.5l3 3 7-7', small),
       cross: icon('M4.5 4.5l7 7M11.5 4.5l-7 7', small),
       warn: icon('M8 2.5 14.5 13.5h-13zM8 7v3.5M8 12.2v.3', small),
@@ -848,13 +917,17 @@ window.__ModuleLoader__.load({
      * 保存走 /webgal write（与 webgal_write_scene 同一函数：先落盘再 lint，带错也能存草稿）；isDirty 由内容与已保存内容比较得出；
      * target.conflict 为真表示 Agent 在我打开后改过这个文件，给“重新加载 / 仍然覆盖”两个出口。
      */
-    function ScriptEditor({ t, target, setTarget, diagnostics, scenes, assets, sceneLabel, busy, preview, previewRuntime, notice, onDismiss, onSave, onReload, onSwitch, onStartPreview, onClose }) {
+    function ScriptEditor({ t, target, setTarget, diagnostics, scenes, assets, sceneLabel, busy, preview, previewRuntime, mtimes, stageWidth, notice, onDismiss, onSave, onReload, onSwitch, onStartPreview, onClose }) {
       const ref = useRef(null);
       const gutterRef = useRef(null);
       const everFocused = useRef(false);
       const jumpRef = useRef(() => {});
       const [showDiag, setShowDiag] = useState(true);
       const [helpOpen, setHelpOpen] = useState(false);
+      const [cursorLine, setCursorLine] = useState(0);
+      // 舞台默认开；容器太窄（<720）时自动收起，顶栏可手动切换（手动选择优先）
+      const [stageManual, setStageManual] = useState(null);
+      const stageOn = stageManual ?? stageWidth >= 720;
       const isDirty = target.content !== target.saved;
       const mine = diagnostics.filter((d) => d.file === target.scene);
       const errors = mine.filter((d) => d.severity === 'error').length;
@@ -862,6 +935,15 @@ window.__ModuleLoader__.load({
       const lineCount = target.content.split('\n').length;
       const marksKey = mine.map((d) => `${d.line}${d.severity[0]}`).sort().join(',');
       const marks = marksFrom(mine);
+      // 光标所在行 → 舞台快照。内容或光标变了才重算；上下方向键连续浏览时同一行的快照对象引用不变，不触发舞台重渲染
+      const stage = useMemo(() => deriveStageState(target.content, cursorLine), [target.content, cursorLine]);
+      /** 光标位置 → 行号（0-based）。监听 click / keyup / input / select：只读 selectionStart，不改 DOM。 */
+      const syncCursor = () => {
+        const el = ref.current;
+        if (!el) return;
+        const line = target.content.slice(0, el.selectionStart ?? 0).split('\n').length - 1;
+        setCursorLine((cur) => (cur === line ? cur : line));
+      };
 
       /** 光标选中整行，并把 textarea 和行号槽一起滚到那一行附近。 */
       const jumpTo = (line) => {
@@ -931,6 +1013,7 @@ window.__ModuleLoader__.load({
           style: { ...style.field, width: 'auto', maxWidth: 200, minWidth: 0, flex: '0 1 auto', padding: '3px 6px', fontWeight: 600 } },
           sceneOptions.map((scene) => React.createElement('option', { key: scene, value: scene }, scene))),
         React.createElement(IconButton, { label: t.help, onClick: () => setHelpOpen((v) => !v) }, ICONS.help),
+        React.createElement(IconButton, { label: stageOn ? t.hideStage : t.showStage, onClick: () => setStageManual(!stageOn) }, ICONS.stage),
         React.createElement(LintPill, { errors, warnings, t, words: true, expanded: showDiag && mine.length > 0, onClick: () => setShowDiag((v) => !v) }),
         React.createElement('span', { style: { flex: 1 } }),
         preview
@@ -943,15 +1026,26 @@ window.__ModuleLoader__.load({
           t.helpLines().map(([code, desc]) => React.createElement('div', { key: code, style: { padding: '5px 0', borderBottom: `1px solid ${T.border}` } },
             React.createElement('code', { style: { display: 'block', fontFamily: MONO, fontSize: 11, color: T.accent, overflowWrap: 'anywhere' } }, code),
             React.createElement('div', { style: { fontSize: 11, color: T.label2, marginTop: 1 } }, desc)))));
-      const editor = React.createElement('div', { style: { display: 'flex', flex: '1 1 0', minHeight: 180, marginTop: 8 } },
+      const editor = React.createElement('div', { style: { display: 'flex', flex: '1 1 0', minHeight: 180, marginTop: 8, minWidth: 0, gap: stageOn ? 10 : 0 } },
+        React.createElement('div', { style: { display: 'flex', flex: stageOn ? '1 1 55%' : '1 1 auto', minWidth: 0, minHeight: 0 } },
         gutter,
         React.createElement('textarea', { ref, spellCheck: false, 'aria-label': target.scene,
           style: { ...style.textarea, width: 'auto', flex: '1 1 0', minWidth: 0, minHeight: 0, padding: '10px 10px 10px 8px', borderRadius: '0 8px 8px 0', fontFamily: MONO, fontSize: 12, lineHeight: `${LINE_HEIGHT}px`, resize: 'none', overflow: 'auto' },
           value: target.content,
-          onFocus: () => { everFocused.current = true; },
-          onChange: (e) => setTarget((cur) => ({ ...cur, content: e.target.value })),
+          onFocus: () => { everFocused.current = true; syncCursor(); },
+          onChange: (e) => { setTarget((cur) => ({ ...cur, content: e.target.value })); },
+          onClick: syncCursor, onKeyUp: syncCursor, onSelect: syncCursor,
           onScroll: (e) => { if (gutterRef.current) gutterRef.current.scrollTop = e.currentTarget.scrollTop; },
-          onKeyDown: (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (isDirty && !busy) onSave(false); } } }));
+          onKeyDown: (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (isDirty && !busy) onSave(false); } } })),
+        stageOn && React.createElement('div', { style: { flex: '0 1 45%', minWidth: 180, minHeight: 0, display: 'flex', flexDirection: 'column', alignSelf: 'flex-start', width: '100%', maxWidth: 420 } },
+          React.createElement(StagePanel, { t, stage, baseUrl: preview, assets, mtimes,
+            onChoose: (choice) => {
+              // 目标是本文件内的 label:行 → 光标跳过去；是别的 .txt → 切场景（有未保存修改先确认）
+              if (!choice.target) return;
+              const labelLine = target.content.split('\n').findIndex((l) => l.trim().startsWith('label:') && l.trim().slice(6).replace(/;.*$/, '').trim() === choice.target);
+              if (labelLine >= 0) jumpTo(labelLine + 1); else onSwitch(choice.target);
+            },
+            onJump: (scene) => onSwitch(scene) })));
 
       return React.createElement('div', { style: { display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0, minWidth: 0 } },
         bar,
@@ -973,6 +1067,64 @@ window.__ModuleLoader__.load({
           mine.map((d, i) => React.createElement(Diagnostic, { key: i, d, t, onOpen: (diag) => jumpTo(diag.line) }))));
     }
 
+    /**
+     * 光标跟随舞台（纯 HTML/CSS，16:9，不嵌 iframe）。stage 是 deriveStageState 的结果；assetUrl 复用总览资源区同一套 URL 拼接。
+     * 防闪烁：背景 / 立绘的 <img> 用 key=URL 挂载——URL 没变就不重渲染；URL 变了 React 只换 src，不先卸载再挂载。
+     * 缺图：文件不在 assets 列表里（或预览没跑）时显示轻量占位标签，不出现浏览器破图图标。
+     */
+    function StagePanel({ t, stage, baseUrl, assets, mtimes, onChoose, onJump }) {
+      const resolve = (rel) => {
+        if (!rel || !baseUrl) return null;
+        const [dir, ...rest] = rel.split('/');
+        const name = rest.join('/');
+        return assets[dir]?.includes(name) ? assetUrl(baseUrl, rel, mtimes?.[rel]) : null;
+      };
+      const bg = resolve(stage.background);
+      const slots = { left: null, center: null, right: null };
+      for (const [key, fig] of Object.entries(stage.figures)) {
+        const url = resolve(fig.file);
+        slots[fig.slot] = { key, url, file: fig.file };
+      }
+      const hasText = stage.text !== undefined;
+      const overlay = stage.choices ? 'choose' : stage.introLines ? 'intro' : stage.nextScene ? 'jump' : null;
+      return React.createElement('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, flex: '1 1 auto', minHeight: 0, minWidth: 0 } },
+        React.createElement('div', { role: 'img', 'aria-label': t.stageLabel(stage.line), style: { position: 'relative', width: '100%', aspectRatio: '16 / 9', borderRadius: 8, overflow: 'hidden', background: '#111722', flex: 'none' } },
+          // 背景层：URL 不变不重渲染
+          bg && React.createElement('img', { key: bg, src: bg, alt: '', style: { position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' } }),
+          !bg && React.createElement('div', { style: { position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'rgba(255,255,255,0.25)', fontSize: 11 } }, stage.background ? t.missingAsset(stage.background) : t.noBackground),
+          // 立绘层：三槽位底部对齐
+          ...['left', 'center', 'right'].map((slot) => {
+            const fig = slots[slot];
+            if (!fig) return null;
+            const pos = slot === 'left' ? { left: '4%' } : slot === 'right' ? { right: '4%' } : { left: '50%', transform: 'translateX(-50%)' };
+            return React.createElement('div', { key: `${slot}:${fig.key}`, style: { position: 'absolute', bottom: 0, height: '92%', aspectRatio: '3 / 4', maxWidth: '34%', ...pos, display: 'flex', alignItems: 'flex-end', justifyContent: 'center' } },
+              fig.url
+                ? React.createElement('img', { key: fig.url, src: fig.url, alt: fig.file, style: { maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', objectPosition: 'bottom', filter: 'drop-shadow(0 2px 6px rgba(0,0,0,.45))' } })
+                : React.createElement('span', { style: { padding: '2px 6px', borderRadius: 6, background: 'rgba(0,0,0,.6)', color: 'rgba(255,255,255,.8)', fontSize: 10, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '100%' } }, t.missingAsset(fig.file)));
+          }),
+          // 角落微标：行号 + BGM
+          React.createElement('div', { style: { position: 'absolute', top: 6, left: 8, display: 'flex', gap: 6, color: 'rgba(255,255,255,0.45)', fontSize: 10, fontFamily: MONO, textShadow: '0 1px 2px rgba(0,0,0,.8)' } },
+            React.createElement('span', null, `L${stage.line}`),
+            stage.bgm && React.createElement('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 160 } }, stage.bgm.split('/').pop())),
+          // 前景层
+          overlay === 'choose' && React.createElement('div', { style: { position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, background: 'rgba(0,0,0,.35)' } },
+            stage.choices.map((choice, i) => React.createElement('button', { key: i, type: 'button', title: choice.target ? t.jumpTo(choice.target) : t.noTarget, disabled: !choice.target,
+              onClick: () => onChoose(choice), style: { minWidth: '46%', maxWidth: '80%', padding: '6px 12px', borderRadius: 8, border: '1px solid rgba(255,255,255,.5)', background: 'rgba(20,24,36,.85)', color: '#fff', font: 'inherit', fontSize: 12, cursor: choice.target ? 'pointer' : 'default', textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+              choice.text || choice.target))),
+          overlay === 'intro' && React.createElement('div', { style: { position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,.78)', color: '#eee', fontSize: 13, lineHeight: 1.8, textAlign: 'center', padding: '6%' } },
+            React.createElement('div', null, stage.introLines.map((l, i) => React.createElement('div', { key: i }, l)))),
+          overlay === 'jump' && React.createElement('div', { style: { position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,.35)' } },
+            React.createElement('button', { type: 'button', onClick: () => onJump(stage.nextScene), title: t.jumpTo(stage.nextScene),
+              style: { padding: '6px 12px', borderRadius: 999, border: '1px solid rgba(255,255,255,.5)', background: 'rgba(20,24,36,.85)', color: '#fff', font: 'inherit', fontSize: 12, cursor: 'pointer' } }, `→ ${stage.nextScene}`)),
+          hasText && React.createElement('div', { style: { position: 'absolute', left: '3%', right: '3%', bottom: '4%', padding: '8px 10px', borderRadius: 8, background: 'rgba(10,12,20,.72)', color: '#f5f5f5', fontSize: 12, lineHeight: 1.5, display: 'flex', flexDirection: 'column', gap: 3 } },
+            stage.speaker && React.createElement('span', { style: { alignSelf: 'flex-start', padding: '0 7px', borderRadius: 999, background: T.accent, color: T.onColor, fontSize: 11, fontWeight: 600, lineHeight: '16px' } }, stage.speaker),
+            React.createElement('span', { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '3.1em', overflow: 'hidden' } }, stage.text))),
+        // 舞台下方状态条：当前帧生效的资源
+        React.createElement('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 4, fontSize: 11, color: T.label2, flex: 'none' } },
+          Tag(stage.background ? stage.background.split('/').pop() : t.noBackground, stage.background ? T.accent : T.label3),
+          ...Object.values(stage.figures).map((f) => Tag(f.file.split('/').pop(), T.accent)),
+          stage.bgm && Tag(`♪ ${stage.bgm.split('/').pop()}`, T.accent)));
+    }
     function Panel({ sessionId, files, locale, commands, fileUpload, sidebarRight, useTabInfo }) {
       const t = strings(locale);
       const [state, setState] = useState({ phase: 'loading' });
@@ -1258,7 +1410,7 @@ window.__ModuleLoader__.load({
         const body = view === 'script' && target
           ? React.createElement(ScriptEditor, { t, target, setTarget, diagnostics, scenes: s.scenes ?? [],
               assets: { background: assetFiles('background'), figure: assetFiles('figure'), bgm: assetFiles('bgm'), vocal: assetFiles('vocal') },
-              sceneLabel, busy, preview: s.preview, previewRuntime: s.previewRuntime, notice, onDismiss: () => setNotice(null),
+              sceneLabel, busy, preview: s.preview, previewRuntime: s.previewRuntime, mtimes: s.assetMtimes, stageWidth: width, notice, onDismiss: () => setNotice(null),
               onSave: saveScript, onSwitch: (scene) => openScript(scene), onStartPreview: () => runPreview('start'),
               onReload: () => guarded(async () => {
                 const read = await readText(files, sessionId, scenePath(dir, target.scene));
@@ -1302,6 +1454,7 @@ window.__ModuleLoader__.load({
       appendVoice,
       marksFrom,
       normalizeSceneName,
+      deriveStageState,
       apply(ctx) {
         // 在 apply 时把要用的服务都取出来绑好，之后的回调不再碰 ctx：
         // Cordis 上下文一旦失活，ctx.xxx 会抛 "cannot get required service in inactive context"，
