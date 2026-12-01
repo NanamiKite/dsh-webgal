@@ -34,6 +34,9 @@ test('refreshStatus writes a snapshot with story, scenes, assets, diagnostics an
   assert.deepEqual(status.assetRefs, {
     'background/bg/room.jpg': 1, 'figure/hero/smile.png': 1, 'bgm/summer.mp3': 1, 'vocal/V3.ogg': 1, 'vocal/rain.wav': 1,
   });
+  // 每个素材的 mtime（ISO），面板附在缩略图 / 音频 URL 后当版本号（scene/ 也算资源目录，一并记录）
+  assert.deepEqual(Object.keys(status.assetMtimes).sort(), ['background/bg/room.jpg', 'bgm/summer.mp3', 'figure/hero/figure.json', 'figure/hero/smile.png', 'scene/chapter2.txt', 'scene/orphan.txt', 'scene/start.txt', 'vocal/V3.ogg', 'vocal/rain.wav']);
+  assert.match(status.assetMtimes['bgm/summer.mp3'], /^\d{4}-\d{2}-\d{2}T/);
   assert.deepEqual(status.summary, { files: 3, errors: 0, warnings: 1 });
   assert.equal(status.diagnostics[0].code, 'ORPHAN_SCENE');
   assert.equal(status.diagnosticsTruncated, 0);

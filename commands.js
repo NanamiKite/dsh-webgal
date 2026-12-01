@@ -5,6 +5,7 @@ import { initProject } from './src/project.js';
 import { DEFAULT_PORT } from './src/preview-server.js';
 import { resolveRuntimeDir } from './src/runtime.js';
 import { writeScene } from './src/scene-writer.js';
+import { rewriteAssetReferences } from './src/asset-provider.js';
 import { refreshStatus } from './src/status.js';
 import { readStory, writeStory } from './src/story.js';
 
@@ -94,10 +95,15 @@ export function createCommands({ ctx, config, preview, assets }) {
       const ext = extOf(block.attachment.name);
       let spec = { kind, name: name ?? stem(block.attachment.name), ext, data, description: block.attachment.name, overwrite };
       if (replace) {
-        // 同名替换：路径保持不变，剧本里的引用不会断；扩展名必须一致
+        // 同名替换：路径保持不变，剧本里的引用不会断；后缀不同（占位 .wav → 用户上传 .mp3）时换后缀落盘、删旧文件、改写引用
         const target = path.join(root, 'game', replace);
         if (!existsSync(target)) throw new Error(`Cannot replace game/${replace}: it does not exist.`);
-        if (extOf(replace) !== ext) throw new Error(`Cannot replace game/${replace} with a "${ext}" file: keep the same extension so script references stay valid.`);
+        if (extOf(replace) !== ext) {
+          const { from, to } = assets.replaceWithExtension(root, { kind, path: replace, ext, data, description: block.attachment.name });
+          const rewritten = rewriteAssetReferences(root, from, to);
+          refresh(root);
+          return `Replaced game/${from} with game/${to} (placeholder cleared). References updated in: ${rewritten.length ? rewritten.join(', ') : 'nothing'}.`;
+        }
         spec = { kind, path: replace, ext, data, description: block.attachment.name, overwrite: true };
       }
       const result = await assets.importFile(root, spec);

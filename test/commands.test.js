@@ -257,14 +257,53 @@ test('replace swaps an existing asset in place, keeps its path, and flips the me
   assert.equal(meta['background/bg/room.jpg'].source, 'upload');
   assert.equal(readStatus(root).assetSources['background/bg/room.jpg'], 'upload');
 
-  const wrongExt = await run({ a: 'asset', dir: 'game-project', kind: 'background', replace: 'background/bg/room.jpg' }, [{ type: 'file', attachment: { attachmentId: 'png', name: 'x.png', bytes: bytes.length } }]);
-  assert.match(wrongExt.text, /Cannot replace game\/background\/bg\/room\.jpg with a "\.png" file: keep the same extension/);
-  const wrongKind = await run({ a: 'asset', dir: 'game-project', kind: 'bgm', replace: 'background/bg/room.jpg' }, [file]);
+  // 后缀不同（占位 .jpg → 用户上传 .png）：保持主文件名、换后缀落盘、删旧文件、改写 start.txt 的引用与 assets_meta
+  const swapped = await run({ a: 'asset', dir: 'game-project', kind: 'background', replace: 'background/bg/room.jpg' }, [{ type: 'file', attachment: { attachmentId: 'png', name: 'x.png', bytes: bytes.length } }]);
+  assert.equal(swapped.kind, 'success');
+  assert.equal(swapped.text, 'Replaced game/background/bg/room.jpg with game/background/bg/room.png (placeholder cleared). References updated in: game/scene/start.txt.');
+  assert.equal(existsSync(path.join(root, 'game/background/bg/room.jpg')), false, 'old file removed');
+  assert.equal(readFileSync(path.join(root, 'game/background/bg/room.png'), 'utf8'), 'real-png-bytes');
+  assert.match(readFileSync(path.join(root, 'game/scene/start.txt'), 'utf8'), /changeBg:bg\/room\.png -next;/, 'script reference follows the new extension');
+  // VALID_PROJECT 的 start.txt 里 changeFigure 写的是 hero/smile.png（figure），不受 background 改名影响
+  assert.match(readFileSync(path.join(root, 'game/scene/start.txt'), 'utf8'), /changeFigure:hero\/smile\.png -left -id=hero;/, 'other references untouched');
+  const meta2 = JSON.parse(readFileSync(path.join(root, 'assets_meta.json'), 'utf8'));
+  assert.equal(meta2['background/bg/room.jpg'], undefined, 'old meta key dropped');
+  assert.equal(meta2['background/bg/room.png'].source, 'upload', 'new key is a plain upload, no longer a placeholder');
+  assert.equal(readStatus(root).summary.errors, 0, 'no ASSET_NOT_FOUND after the swap');
+  const again = await run({ a: 'asset', dir: 'game-project', kind: 'background', replace: 'background/bg/room.png' }, [{ type: 'file', attachment: { attachmentId: 'png', name: 'x.png', bytes: bytes.length } }]);
+  assert.match(again.text, /^Replaced game\/background\/bg\/room\.png\./, 'same extension again: plain in-place overwrite');
+  const wrongKind = await run({ a: 'asset', dir: 'game-project', kind: 'bgm', replace: 'background/bg/room.png' }, [file]);
   assert.match(wrongKind.text, /"\.jpg" is not a bgm format WebGAL can load/, 'a background file is not a bgm asset');
   const escaped = await run({ a: 'asset', dir: 'game-project', kind: 'bgm', replace: 'bgm/../../escape.mp3' }, [{ type: 'file', attachment: { attachmentId: 'png', name: 'x.mp3', bytes: bytes.length } }]);
   assert.match(escaped.text, /Cannot replace game\/bgm\/\.\.\/\.\.\/escape\.mp3: it does not exist/, 'only existing assets can be replaced');
   const missing = await run({ a: 'asset', dir: 'game-project', kind: 'background', replace: 'background/nowhere.png' }, [file]);
   assert.match(missing.text, /Cannot replace game\/background\/nowhere\.png: it does not exist/);
+});
+
+test('replacing a placeholder bgm .mp3 with an .ogg rewrites every scene reference and keeps the outline figure untouched', async t => {
+  const ogg = Buffer.from('OggS real audio');
+  const { root, run } = setup(t, { ogg });
+  materialize(root, {
+    ...VALID_PROJECT,
+    'game/scene/chapter2.txt': 'bgm:summer.mp3 -volume=30;\nchangeBg:summer.mp3;\n',
+    'game/story.json': JSON.stringify({ title: 'A', characters: [{ id: 'h', figure: 'summer.mp3' }], chapters: [{ id: 'ch1' }] }),
+    'assets_meta.json': JSON.stringify({ 'bgm/summer.mp3': { description: 'Calm theme', source: 'placeholder' } }),
+  });
+  // 人物立绘写的是裸 summer.mp3，按 figure/summer.mp3 比对，与 bgm 的改名无关
+  const result = await run({ a: 'asset', dir: 'game-project', kind: 'bgm', replace: 'bgm/summer.mp3' }, [{ type: 'file', attachment: { attachmentId: 'ogg', name: 'Summer Theme.OGG', bytes: ogg.length } }]);
+  assert.equal(result.kind, 'success');
+  assert.equal(result.text, 'Replaced game/bgm/summer.mp3 with game/bgm/summer.ogg (placeholder cleared). References updated in: game/scene/chapter2.txt, game/scene/start.txt.', 'story.json is untouched: its figure points at figure/summer.mp3, not the bgm');
+  assert.equal(existsSync(path.join(root, 'game/bgm/summer.mp3')), false);
+  assert.equal(readFileSync(path.join(root, 'game/bgm/summer.ogg'), 'utf8'), 'OggS real audio');
+  // 场景：只改以 bgm/summer.mp3 为内容的语句，写法保持原样（裸文件名）；-volume=30 参数和别的资源引用保持原样（changeBg:summer.mp3 是另一个资源的引用，不动）
+  assert.equal(readFileSync(path.join(root, 'game/scene/chapter2.txt'), 'utf8'), 'bgm:summer.ogg -volume=30;\nchangeBg:summer.mp3;\n');
+  assert.match(readFileSync(path.join(root, 'game/scene/start.txt'), 'utf8'), /bgm:summer\.ogg;/);
+  assert.match(readFileSync(path.join(root, 'game/scene/start.txt'), 'utf8'), /playEffect:rain\.wav -id=rain;/, 'other references untouched');
+  // 大纲：人物立绘写的是 figure/summer.mp3，与 bgm 的改名无关，保持原样
+  assert.equal(readStory(root).story.characters[0].figure, 'summer.mp3');
+  const meta = JSON.parse(readFileSync(path.join(root, 'assets_meta.json'), 'utf8'));
+  assert.deepEqual(meta['bgm/summer.ogg'], { description: 'Summer Theme.OGG', source: 'upload' });
+  assert.equal(meta['bgm/summer.mp3'], undefined);
 });
 
 test('a long multi-line script with special characters round-trips through the JSON rawInput', async t => {
