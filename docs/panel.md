@@ -80,7 +80,11 @@ WebGAL 是 16:9 横屏游戏，侧边栏是竖的。面板不拉伸画面：游�
 
 「● :端口」在新标签页打开预览地址，适合想用整个屏幕玩的时候。
 
-**从此幕试玩**：WebGAL 引擎固定从 `game/scene/start.txt` 开场，没有「从第几幕开始」的 URL 参数。章节行和其他场景行的 `▶` 走的是预览服务的一条虚拟路由：面板发 `/webgal preview {action:"start", scene}`，服务对 `start.txt` 的请求改回一段 `changeScene:<scene>;`，内嵌画面随即重载，就从这一幕开始了。磁盘上的 `start.txt` 一个字节都不动；钉住一直有效（引擎里「返回标题 → 开始游戏」也会从这一幕开始），直到下一次不带 `scene` 的 `start`——预览卡片的「从头重新加载」、顶栏的 `▶ 启动预览`、脚本页的 `▶ 预览` 都会解除钉住。
+**从此幕试玩**：WebGAL 4.6.7 的静态壳自带「编辑器同步 V1」客户端——页面一加载就连 `ws://<host>/api/webgalsync`（子协议 `webgal-editor-preview-sync.v1`），先发 `session.register-preview` 请求，等服务端应答同一个 `requestId` 后才算注册完成，之后接受 `preview.command.sync-scene`（`payload: { sceneName, sentenceId }`）跳过标题页直接切到该场景该行。预览服务用 Node 内置 `crypto` 实现了一个最小 RFC 6455 服务端接管这个路径（握手 + 文本帧 + ping/pong，`src/websocket.js`），章节行和其他场景行的 `▶` 发 `/webgal preview {action:"jump", scene}`：
+
+- 预览页已经打开并注册 → 立刻推 `sync-scene`，画面原地跳幕，不重载、不钉、不改磁盘；预览卡片标题旁显示「已连接 · ▶ 直接跳幕」。
+- 页面还没连上（预览没启动，或 iframe 还在加载）→ 跳幕排队，页面一连上注册完就推；如果预览没跑，`jump` 会先启动它。
+- 兜底：如果某个运行时版本的静态壳在构建时去掉了 `webgalsync` 逻辑（页面永远不来注册），`▶` 退回「钉住开场」——预览服务对 `start.txt` 的请求改回一段 `changeScene:<scene>;` 并重载画面，磁盘上的 `start.txt` 一个字节不动，直到下一次不带 `scene` 的 `start`。面板按快照里的 `previewSync` 决定走哪条。
 
 ## 视觉规范
 
@@ -110,7 +114,7 @@ WebGAL 是 16:9 横屏游戏，侧边栏是竖的。面板不拉伸画面：游�
 - `story`：`patch` 与 `webgal_story` 的 `patch` 同形；`expectedHash` 是打开编辑器时的大纲指纹。
 - `write`：`scene`、`content`，与 `webgal_write_scene` 同义，先落盘再 lint；`expectedHash` 是打开脚本时的指纹。
 - `asset`：`kind`、可选 `name`、`overwrite`；`replace` 给出已有素材路径时按原路径替换；`delete` 给出已有素材路径时删除（不需要附件）；文件来自附件。
-- `preview`：`action` 为 `start` / `stop` / `restart`，可选 `port`；`scene` 给出时钉住开场场景（见「从此幕试玩」），不带则从头开始。
+- `preview`：`action` 为 `start` / `stop` / `restart` / `jump`，可选 `port`；`jump` + `scene` 走编辑器同步 WebSocket（见「从此幕试玩」），`start` + `scene` 钉住开场场景作为兜底，不带则从头开始。
 
 整段 JSON 放在命令的 `rawInput` 里。`dsh-commands` 的 `parseCommand` 只匹配「/名字」和其后的分隔符，其余字节原样交给 handler，不裁剪、不转义；wire 上 `line` 是普通字符串，走 WebSocket，单帧上限是 `ws` 默认的 100 MiB，所以多行、引号、反斜杠、 emoji 和几十万字符的脚本都不需要另外编码（`test/commands.test.js` 有一条 6000 行的往返用例）。命令声明了 `recordInput: false`，脚本正文不会重复进入会话日志；但每次保存都会像其他斜杠命令一样在对话里留下一张命令卡片，这是 DSH 对用户操作的审计记录。Host 返回的结果文本不再透传到面板：成功体现在重读后的列表、胶囊和预览按钮上，只有错误显示在红色横幅里。
 

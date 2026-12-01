@@ -17,7 +17,8 @@ src/
   linter.js           lintScene：编排三层，单文件 / 全量模式
   project.js          webgal_init 的工程初始化；readGameName 读 config.txt 标题
   scene-writer.js     webgal_write_scene 的写入与自动 lint
-  preview-server.js   node:http 静态服务；可把运行时目录与工程目录合并托管
+  preview-server.js   node:http 静态服务；可把运行时目录与工程目录合并托管；/api/webgalsync 上的编辑器同步 hub（跳幕）
+  websocket.js       最小 RFC 6455 服务端（握手 + 文本帧 + ping/pong，只用 node:crypto）
   runtime.js          零依赖 zip 读取；安装 / 列出 / 解析 WebGAL 运行时版本
   status.js           面板快照 .webgal-status.json：每个会改动工程的工具或命令执行后刷新
   story.js            game/story.json 的校验、读写与渲染
