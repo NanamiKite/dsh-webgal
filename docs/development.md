@@ -20,6 +20,7 @@ src/
   preview-server.js   node:http 静态服务；可把运行时目录与工程目录合并托管；/api/webgalsync 上的编辑器同步 hub（跳幕）
   websocket.js       最小 RFC 6455 服务端（握手 + 文本帧 + ping/pong，只用 node:crypto）
   stage.js           deriveStageState(script, cursorLine)：光标跟随舞台的纯函数推导（背景 / 立绘槽位 / BGM / 当前行类型）
+  story_graph.js     buildStoryGraph：只读剧情分支图（节点 / 边 / 分层坐标 / 断链），Host 算好随快照下发，浏览器只画 SVG
   runtime.js          零依赖 zip 读取；安装 / 列出 / 解析 WebGAL 运行时版本
   status.js           面板快照 .webgal-status.json：每个会改动工程的工具或命令执行后刷新
   story.js            game/story.json 的校验、读写与渲染
