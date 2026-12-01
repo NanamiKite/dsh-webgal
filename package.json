@@ -25,7 +25,7 @@
     "docs"
   ],
   "scripts": {
-    "test": "node --test --test-isolation=none test/args.test.js test/asset-provider.test.js test/asset-scanner.test.js test/client.test.js test/commands.test.js test/hash.test.js test/linter-assets.test.js test/linter-control-flow.test.js test/linter-syntax.test.js test/linter.test.js test/parser.test.js test/placeholder.test.js test/preview-server.test.js test/project.test.js test/runtime.test.js test/scene-writer.test.js test/status.test.js test/story.test.js",
+    "test": "node --test --test-isolation=none test/args.test.js test/asset-provider.test.js test/asset-scanner.test.js test/client.test.js test/commands.test.js test/hash.test.js test/linter-assets.test.js test/linter-control-flow.test.js test/linter-syntax.test.js test/linter.test.js test/parser.test.js test/placeholder.test.js test/preview-server.test.js test/project.test.js test/runtime.test.js test/scene-writer.test.js test/status.test.js test/story.test.js test/websocket.test.js",
     "test:dsh": "powershell -NoProfile -ExecutionPolicy Bypass -File test/dsh-tests.ps1"
   },
   "dsh": {

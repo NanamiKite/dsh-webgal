@@ -249,10 +249,10 @@ export function createTools({ ctx, config, preview, assets }) {
         + 'If a WebGAL runtime is installed (webgal_runtime_install), the engine is merged with the project so the browser shows the actual game; otherwise only the project files are served.',
       parameters: {
         project_dir: PROJECT_DIR,
-        action: { type: 'string', required: true, enum: ['start', 'stop', 'status'], description: 'start launches the server or returns the running one; stop shuts it down; status reports whether it is running.' },
+        action: { type: 'string', required: true, enum: ['start', 'stop', 'status', 'jump'], description: 'start launches the server or returns the running one; stop shuts it down; status reports whether it is running; jump switches an open preview page to a scene over the editor-sync WebSocket.' },
         port: { type: 'integer', description: `Port for start; 0 picks a free port. Defaults to ${DEFAULT_PORT}.` },
         runtime: { type: 'string', description: 'Installed runtime version to serve with, for example 4.6.7. Defaults to the newest installed.' },
-        scene: { type: 'string', description: 'Scene file to open the preview at, for example chapter2.txt. The server answers requests for start.txt with changeScene:<scene>; until the next start without scene. The file on disk is never modified.' },
+        scene: { type: 'string', description: 'Scene file, for example chapter2.txt. With start: the server answers requests for start.txt with changeScene:<scene>; until the next start without scene. With jump: the open preview page switches to it at once (queued until the page connects). The file on disk is never modified.' },
       },
       output: {
         schema: {
@@ -265,11 +265,17 @@ export function createTools({ ctx, config, preview, assets }) {
       async execute(args, exec) {
         const root = await projectRoot(args.project_dir, exec);
         const runtime = resolveRuntimeDir(config.runtimeDir, args.runtime);
-        const result = args.action === 'stop' ? await preview.stop(root)
-          : args.action === 'status' ? preview.status(root)
-          : await preview.start(root, args.port ?? DEFAULT_PORT, { runtimeDir: runtime?.dir ?? null, runtimeVersion: runtime?.version ?? null, startScene: args.scene ?? null });
+        const opts = { runtimeDir: runtime?.dir ?? null, runtimeVersion: runtime?.version ?? null };
+        let result;
+        if (args.action === 'stop') result = await preview.stop(root);
+        else if (args.action === 'status') result = preview.status(root);
+        else if (args.action === 'jump') {
+          await preview.start(root, args.port ?? DEFAULT_PORT, { ...opts, startScene: null });
+          result = preview.jump(root, args.scene, 0);
+        } else result = await preview.start(root, args.port ?? DEFAULT_PORT, { ...opts, startScene: args.scene ?? null });
         refresh(root);
-        return { running: result.running, ...(result.url ? { url: result.url, port: result.port } : {}), ...(runtime ? { runtime: runtime.version } : {}), ...(result.startScene ? { scene: result.startScene } : {}) };
+        const scene = result.startScene ?? (args.action === 'jump' ? args.scene : undefined);
+        return { running: result.running, ...(result.url ? { url: result.url, port: result.port } : {}), ...(runtime ? { runtime: runtime.version } : {}), ...(scene ? { scene } : {}) };
       },
     }),
 

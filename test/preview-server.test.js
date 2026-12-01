@@ -49,7 +49,7 @@ test('the preview manager runs one server per project and reports status', async
   const second = await manager.start(dir, 0);
   assert.equal(first.running, true);
   assert.equal(second.url, first.url);
-  assert.deepEqual(manager.status(dir), { running: true, url: first.url, port: first.port, runtimeDir: null, runtime: null, startScene: null });
+  assert.deepEqual(manager.status(dir), { running: true, url: first.url, port: first.port, runtimeDir: null, runtime: null, startScene: null, syncConnected: 0 });
   const withRuntime = await manager.start(makeProject(t, VALID_PROJECT), 0, { runtimeVersion: '4.6.7' });
   assert.equal(withRuntime.runtime, '4.6.7', 'status carries the served runtime version for the panel tooltip');
   assert.equal((await fetch(`${first.url}game/scene/start.txt`)).status, 200);

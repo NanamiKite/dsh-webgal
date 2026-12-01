@@ -57,8 +57,9 @@ export function refreshStatus(projectDir, { preview } = {}) {
     summary: lint.summary,
     preview: previewState?.running ? previewState.url : null,
     previewRuntime: previewState?.running ? previewState.runtime ?? null : null,
-    // 「从此幕试玩」钉住的开场场景（预览服务对 start.txt 的请求改回 changeScene），null 表示从头开始
+    // 「从此幕试玩」钉住的开场场景（预览服务对 start.txt 的请求改回 changeScene），null 表示从头开始；syncConnected：预览页是否已通过编辑器同步连上
     previewScene: previewState?.running ? previewState.startScene ?? null : null,
+    previewSync: previewState?.running ? previewState.syncConnected > 0 : false,
     updatedAt: new Date().toISOString(),
   };
   writeFileSync(path.join(projectDir, STATUS_FILE), JSON.stringify(status, null, 2) + '\n');
