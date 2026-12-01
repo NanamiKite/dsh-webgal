@@ -278,7 +278,7 @@ test('replace swaps an existing asset in place, keeps its path, and flips the me
   assert.match(readFileSync(path.join(root, 'game/scene/start.txt'), 'utf8'), /changeFigure:hero\/smile\.png -left -id=hero;/, 'other references untouched');
   const meta2 = JSON.parse(readFileSync(path.join(root, 'assets_meta.json'), 'utf8'));
   assert.equal(meta2['background/bg/room.jpg'], undefined, 'old meta key dropped');
-  assert.equal(meta2['background/bg/room.png'].source, 'upload', 'new key is a plain upload, no longer a placeholder');
+  assert.equal(meta2['background/bg/room.png'].source, 'upload', 'new key is a plain upload');
   assert.equal(readStatus(root).summary.errors, 0, 'no ASSET_NOT_FOUND after the swap');
   const again = await run({ a: 'asset', dir: 'game-project', kind: 'background', replace: 'background/bg/room.png' }, [{ type: 'file', attachment: { attachmentId: 'png', name: 'x.png', bytes: bytes.length } }]);
   assert.match(again.text, /^Replaced game\/background\/bg\/room\.png\./, 'same extension again: plain in-place overwrite');

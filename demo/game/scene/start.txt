@@ -1,5 +1,0 @@
-; x —— 入口场景，WebGAL 从 start.txt 开始运行。
-; 每条语句以分号结尾；资源放在 game/background、game/figure、game/bgm、game/vocal。
-changeBg:none;
-WebGAL:x;
-WebGAL:故事从这里开始。

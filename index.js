@@ -16,7 +16,7 @@ export const defaultRuntimeDir = () => path.join(process.env.DSH_HOME ?? path.jo
 
 /**
  * 不声明 Config schema：行配置原样传入。
- * runtimeTemplate：预编译 WebGAL 运行时目录，webgal_init 时复制进工程（旧路径，仍支持）。
+ * runtimeTemplate：可选，预编译 WebGAL 运行时目录，webgal_init 时复制进工程（需要每个工程自带引擎副本时使用）。
  * runtimeDir：webgal_runtime_install 的安装目录，webgal_preview 自动取其中最新版本合并托管。
  */
 export function apply(ctx, config = {}) {

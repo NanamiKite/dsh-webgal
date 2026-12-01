@@ -1,6 +1,6 @@
 // 用工作区的 devDependency React 模拟浏览器 loader 环境：假 window.__ModuleLoader__ + 真实 React，
 // 执行 client.js 的 factory，再用记录型假 ctx 调 apply，确认注册调用与 inject 回调形状。
-// 不能替代真实浏览器渲染。
+// 只覆盖服务端渲染；主题、布局与交互要在 DSH 页面里查看。
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -166,7 +166,7 @@ test('the overview renders the game frame, diagnostics, chapter rows, orphan sce
   assert.match(html, /src="http:\/\/127\.0\.0\.1:7904\/game\/figure\/anon\.png\?v=t2"/);
   assert.doesNotMatch(html, /game\/soyo\.png|game\/figure\/figure\//, 'bare and prefixed references never double a path segment');
   assert.match(html, /<code[^>]*>missing\.png</, 'an unknown figure falls back to its path text');
-  // 来源标签：只有占位才显示；上传的普通素材不再标「上传」
+  // 来源标签：只有占位才显示；上传的普通素材不加标签
   assert.doesNotMatch(html, />上传</, 'no upload tag on regular assets');
   assert.doesNotMatch(html, /title="替换"[^>]*accept="/, 'replace inputs carry no accept filter: a .wav placeholder may be replaced by an .mp3/.ogg');
   // 布局：根容器填满宿主 tab body 成 flex 列，顶栏固定，主区自己滚动
@@ -554,9 +554,9 @@ test('the script editor shows a cursor-following stage beside the editor when th
   assert.match(src, /statement: \(f\) => `changeFigure:\$\{f\} -left;`/, 'figure insert is a bare dir-relative path');
   assert.match(src, /statement: \(f\) => `bgm:\$\{f\};`/, 'bgm insert is a bare dir-relative path');
   assert.doesNotMatch(src, /changeBg:background\/\$\{f\}|changeFigure:figure\/\$\{file\}|bgm:bgm\/\$\{f\}/, 'no doubled directory prefix in inserted statements');
-  // 全尺寸统一上下双卡片：没有托盘（role="tab" 不出现），顶部始终保留完整 5 个插入按钮
-  assert.doesNotMatch(dialogue, /role="tab"/, 'no asset tray any more');
-  assert.doesNotMatch(src, /function AssetTray\(/, 'the tray component is gone');
+  // 全尺寸统一上下双卡片：编辑器里没有 role="tab"，顶部始终保留完整 5 个插入按钮
+  assert.doesNotMatch(dialogue, /role="tab"/, 'no tab strip inside the editor');
+  assert.doesNotMatch(src, /function AssetTray\(/, 'no tray component in the editor');
   for (const label of ['背景', '立绘', 'BGM', '语音', '分支']) assert.match(dialogue, new RegExp(`title="插入 · ${label}"`), `top strip keeps + ${label} at 1000px`);
   // 第 7 行：choose → 选项按钮；目标是本文件 label → 点它跳行，目标是别的 .txt → 切场景
   const choose = render(content, 7);
@@ -596,7 +596,7 @@ test('the script editor shows a cursor-following stage beside the editor when th
   assert.match(stacked, /<div style="display:flex;flex:1 1 0;min-width:0;min-height:220px;overflow:hidden"><div style="display:flex;flex:1 1 auto;min-width:0;min-height:180px;overflow:hidden/, 'editor card takes the remaining height (min 220) and keeps its own scroll');
   for (const label of ['背景', '立绘', 'BGM', '语音', '分支']) assert.match(stacked, new RegExp(`title="插入 · ${label}"`), `narrow: top strip + ${label} is present`);
   assert.match(stacked, /title="收起舞台"/, 'manual toggle wins over the width default');
-  // 宽容器（1000 / 1400）也是同一套上下卡片：不再切左右分栏；默认高度 300；顶部 5 个按钮在
+  // 宽容器（1000 / 1400）也是同一套上下卡片：不切左右分栏；默认高度 300；顶部 5 个按钮在
   const wideStacked = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 2: 'script', 3: { scene: 'chapter1.txt', content, saved: content }, 8: 1400, 14: true, 15: false, 16: 5, 17: 'background', 18: 'left', 19: null, 20: null, 21: false });
   assert.match(wideStacked, new RegExp(CARD), '1400px: same stacked cards');
   assert.match(wideStacked, /flex:none;height:300px;display:flex;flex-direction:column/, 'wide default preview height is 300px');
@@ -695,7 +695,7 @@ test('subscribeChanges stops the follower through a bound dispose and survives a
 test('static review guards: theme tokens exist, one grid only in the wide branch, four semantic colors, state sync without banners', () => {
   const src = readFileSync(SOURCE, 'utf8');
   const THEATRE_HEX = new Set(['#fff', '#eee', '#f5f5f5', '#111722', '#111', '#0F172A', '#000']);
-  // 只用宿主 design-platform.css / Theme inspect 里真实存在的 token（已逐一核实），fallback 是浅色设计稿值
+  // 只用宿主 design-platform.css 里真实存在的 token，fallback 是浅色设计稿值
   const used = [...new Set([...src.matchAll(/var\((--dsw-alias-[a-z0-9-]+)(?:,[^)]*)?\)/g)].map((m) => m[1]))];
   assert.ok(used.length >= 10);
   for (const token of used) assert.ok(/--dsw-alias-(state-error-primary|state-success-primary|state-warn-primary|button-primary-hover|label-on-color|label-primary|label-secondary|label-tertiary|bg-layer-1|bg-layer-2|border-l2|brand-primary|interactive-bg-hover)$/.test(token), `unexpected token ${token}`);
@@ -722,14 +722,14 @@ test('static review guards: theme tokens exist, one grid only in the wide branch
   assert.match(src, /gutterRef\.current\.scrollTop = top;\s*if \(layerRef\.current\) \{ layerRef\.current\.scrollTop = top; layerRef\.current\.scrollLeft = left; \}/, 'the gutter and the highlight layer follow the textarea scroll (both axes for the layer)');
   assert.match(src, /const SCRIPT_MAIN = \{ display: 'flex', flexDirection: 'column', flex: '1 1 auto', minWidth: 0, minHeight: 0, overflowX: 'hidden', overflowY: 'auto'/, 'the script main area is the vertical scroll container (two-level scrolling)');
   assert.ok(!/vocal:\$\{/.test(src), 'voice is the -file parameter on a dialogue line, never a made-up vocal: command');
-  // 插入语句写相对资源目录的裸路径（WebGAL 指令内容相对 game/<dir>/），不再带 figure/ bgm/ 目录前缀
+  // 插入语句写相对资源目录的裸路径（WebGAL 指令内容相对 game/<dir>/），不带 figure/ bgm/ 目录前缀
   assert.match(src, /statement: \(f\) => `changeBg:\$\{f\} -next;`/);
   assert.match(src, /statement: \(f\) => `changeFigure:\$\{f\} -left;`/);
   assert.match(src, /statement: \(f\) => `bgm:\$\{f\};`/);
   assert.doesNotMatch(src, /changeBg:background\/\$\{f\}|changeFigure:figure\/\$\{file\}|bgm:bgm\/\$\{f\}/, 'no doubled directory prefix');
-  // 单列是默认布局；grid 只出现在“宽容器且在概览”的分支与素材托盘的缩略图网格里
+  // 单列是默认布局；grid 只出现在「预览在跑且容器 ≥ 1080」的概览双栏分支里
   const grids = src.split('\n').filter((line) => /gridTemplateColumns/.test(line));
-  assert.equal(grids.length, 1, 'single grid: the wide overview branch (the tray is gone)');
+  assert.equal(grids.length, 1, 'single grid: the two-column overview branch');
   assert.match(grids[0], /wide \? \{/);
   assert.match(src, /const wide = width >= TWO_COLUMN_WIDTH && view === 'overview' && !!s\.preview/, 'two columns only when the preview runs and the container is ≥ 1080');
   assert.match(src, /gridTemplateColumns: 'minmax\(0, 1fr\) minmax\(440px, 520px\)'/, 'the management column keeps 440–520px instead of being squeezed to 30%');
@@ -741,7 +741,7 @@ test('static review guards: theme tokens exist, one grid only in the wide branch
   assert.match(src, /respectGitignore: false/, 'status file is found even when gitignored');
   assert.match(src, /excludedPaths: \[\]/, 'search request carries every required wire field');
   assert.match(src, /mode: 'no-cors'/, 'preview liveness probe does not trip CORS');
-  // 状态同步：预览 / 保存 / 导入都在命令返回后主动重读快照，不等 watch 流；成功不再弹横幅
+  // 状态同步：预览 / 保存 / 导入都在命令返回后主动重读快照，不等 watch 流；成功不弹横幅
   assert.match(src, /const runPreview = [\s\S]*?await load\(true\);/, 'preview actions reload the status themselves');
   assert.ok(!/setNotice\(\{ kind: 'ok'/.test(src), 'successes never render a banner');
   for (const removed of ['noPreview', 'clean:', 'noticeOk', 'needsFix']) assert.ok(!src.includes(removed), `${removed} copy removed`);

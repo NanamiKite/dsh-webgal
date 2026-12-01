@@ -40,7 +40,7 @@ Loader 行 `webgal` 的 `config` 有两个字段：
 | 字段 | 缺省 | 含义 |
 |---|---|---|
 | `runtimeDir` | `~/.dsh/webgal-runtime` | `webgal_runtime_install` 的安装目录；`webgal_preview` 从这里取运行时 |
-| `runtimeTemplate` | `""` | 旧路径：`webgal_init` 时把一个预编译运行时目录复制进新工程。新工程用 `runtimeDir` 即可，这个字段留给需要每个工程自带引擎副本的场景 |
+| `runtimeTemplate` | `""` | 可选：`webgal_init` 时把一个预编译运行时目录复制进新工程，用于需要每个工程自带引擎副本的场景；一般用 `runtimeDir` 即可 |
 
 ## 运行环境
 

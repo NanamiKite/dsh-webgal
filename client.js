@@ -182,7 +182,7 @@ window.__ModuleLoader__.load({
 
     /**
      * 主题变量：面板自己的语义 CSS 变量（--wg-*）在根元素上按明 / 暗各定义一份（THEME_CSS），组件只引用变量名（下面的 T）。
-     * 浅色值映射到宿主 design-platform.css 的 --dsw-alias-* 层（Theme inspect 可查），fallback 是浅色设计稿值；
+     * 浅色值映射到宿主 design-platform.css 的 --dsw-alias-* 层，fallback 是浅色设计稿值；
      * 暗色值是给深色底单独调过的高对比配色——宿主深色下品牌色是近白，所以 --wg-on-accent 换成深色，主按钮 / 胶囊才不会白底白字。
      * 深色判定见 readTheme：宿主的 body[data-ds-dark-theme]（DSH ThemePresenter）/ html[data-ds-theme-source] / .dark / data-theme="dark" /
      * color-scheme 任一命中即跟随；都没有时按宿主背景亮度推断并给根元素打 data-wg-dark / data-wg-light；@media (prefers-color-scheme: dark) 只作兜底。
@@ -472,8 +472,8 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
     /**
      * 订阅状态文件变化，返回 stop()。
      * workspaceFiles.changes 返回的是 Follower（AsyncIterable）：只有 dispose() 方法，没有 unsubscribe，
-     * 而 dispose 依赖 this——必须绑定在对象上调用。曾经把它当裸函数存进清理函数，卸载时 this 为 undefined，
-     * 在 React 清理阶段抛 "reading 'disposed'"，被 rightbar.session 的错误边界吃掉，整块侧栏内容消失。
+     * 而 dispose 依赖 this，必须绑定在对象上调用；裸函数调用会在 React 清理阶段抛 "reading 'disposed'"，
+     * 被侧栏的错误边界吃掉后整块侧栏内容消失。
      */
     function subscribeChanges(files, sessionId, onChange) {
       let changes;
@@ -797,7 +797,7 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
     }
 
     /**
-     * 预览剧场：随主题的剧场衬底包着 16:9 的游戏帧，水平居中。单栏下预览区限高 clamp(220px, 42vh, 400px)——中宽屏不再拉成半屏的巨型块；
+     * 预览剧场：随主题的剧场衬底包着 16:9 的游戏帧，水平居中。单栏下预览区限高 clamp(220px, 42vh, 400px)，中宽屏下画面不占半屏；
      * 帧宽按「可用宽度」与「限高 × 16/9」取小（宽度上限直接由 vh 算出，不依赖容器查询）；宽屏双栏（tall）改用视口高度上限，画面可以更大。
      */
     function GameFrame({ url, reloadKey, tall = false }) {
@@ -916,7 +916,7 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
     /**
      * 已有素材条目：浅灰实底、无虚线边框；拖文件到条目上 = 同名替换（路径不变，剧本引用不断）；
      * hover 浮现「替换 / 删除」。第一行：缩略图（背景 16:9、立绘棋盘格；点击放大）或试听钮、文件名、来源标签同行；
-     * 第二行吃掉右侧空白：assets_meta.json 的描述 + 引用次数（未使用淡灰），超长省略号。音频的 占位 标签与文件名同行，不再另起一行。
+     * 第二行吃掉右侧空白：assets_meta.json 的描述 + 引用次数（未使用淡灰），超长省略号。音频的 占位 标签与文件名同行。
      */
     /**
      * 资源引用入口（refs 是 Host 下发的 [{ scene, line }]，缺省 / 空数组表示未使用）：
@@ -1299,13 +1299,13 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
       const [showDiag, setShowDiag] = useState(true);
       const [helpOpen, setHelpOpen] = useState(false);
       const [cursorLine, setCursorLine] = useState(0);
-      // 下面两个 state 现在已无消费者（素材托盘已移除），保留是为了不改动 hook 顺序；它们常量为初值、永不 set
+      // 下面两个 state 没有消费者，保留以保持 hook 顺序稳定（SSR 测试按索引注入状态）；它们常量为初值、永不 set
       const [trayTab] = useState('background');
       const [figureSlot] = useState('left');
       const [stageManual, setStageManual] = useState(null);
       const [previewH, setPreviewH] = useState(null); // 分隔条拖出的预览高度（px）；null = 自适应默认
       const [focused, setFocused] = useState(false); // 编辑面聚焦：1px 细边框高亮代替刺眼的 outline
-      // 布局全尺寸统一：上下两张卡片 + 可拖拽分隔条（不再按 960px 分左右两栏）。
+      // 布局全尺寸统一：上下两张卡片 + 可拖拽分隔条。
       // 宽容器（≥ 960）默认展开舞台、预览卡默认 300px；窄侧栏默认收起、展开后 220px；分隔条拖动范围 160~560，双击恢复默认。
       // stageManual 是用户在顶栏的手动选择，优先于宽度默认值。
       const wide = stageWidth >= WIDE_WIDTH;
@@ -1441,7 +1441,7 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
         },
         onJump: (scene) => onSwitch(scene),
       };
-      // 编辑面：聚焦时 1px 细边框高亮（textarea 自身 outline 关掉），不再出现刺眼的粗蓝外框
+      // 编辑面：聚焦时用 1px 细边框高亮（textarea 自身 outline 关掉）
       const editorBody = React.createElement('div', { style: { display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 180, overflow: 'hidden', borderRadius: '0 8px 8px 0', boxShadow: focused ? `inset 0 0 0 1px ${T.accent}` : undefined } },
         gutter,
         React.createElement('div', { style: { position: 'relative', flex: '1 1 0', minWidth: 0, minHeight: 0, overflow: 'hidden' } },
@@ -1492,7 +1492,7 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
       return React.createElement('div', { style: { display: 'flex', flexDirection: 'column', flex: '0 0 auto', minHeight: '100%', minWidth: 0, overflowX: 'hidden', overflowY: 'auto', width: '100%', maxWidth: '100%', boxSizing: 'border-box' } },
         bar,
         React.createElement('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, flex: 'none' } },
-          // 顶部插入条：全尺寸始终显示完整 5 个按钮（没有托盘了）
+          // 顶部插入条：全尺寸始终显示完整 5 个按钮
           menus.map((menu) => React.createElement(InsertMenu, { key: menu.key, t, label: menu.label, title: `${t.insert} · ${menu.label}`, items: menu.items, disabled: busy,
             empty: menu.choose ? t.noScenes : t.noFiles(menu.key), onPick: (item) => pick(menu, item) }))),
         target.conflict && React.createElement('div', { role: 'alert', style: { flex: 'none', margin: '8px 0 0', padding: '8px 10px', borderRadius: 10, fontSize: 12, lineHeight: 1.5, border: `1px solid ${T.danger}`, background: T.card, color: T.danger } },
@@ -1520,7 +1520,7 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
      * 光标跟随舞台（纯 HTML/CSS，16:9，不嵌 iframe）。stage 是 deriveStageState 的结果；assetUrl 复用总览资源区同一套 URL 拼接。
      * 防闪烁：背景 / 立绘的 <img> 用固定槽位 key（bg / 立绘的 id），换图时 React 只换 src，不卸载重挂载。
      * 缺图：文件不在 assets 列表里（或预览没跑）时显示轻量占位标签，不出现浏览器破图图标。
-     * 下方：步进条（‹ 上一行 / 下一行 › / ▶ 从此幕试玩）、生效资源状态条（BG / 左 / 中 / 右 / BGM 胶囊）、素材速插托盘（背景 / 立绘 / 音频）。
+     * 下方：步进条（‹ 上一行 / 下一行 › / ▶ 从此幕试玩）与生效资源状态条（BG / 左 / 中 / 右 / BGM 胶囊）。
      */
     function StagePanel({ t, stage, baseUrl, assets, mtimes, onChoose, onJump, onStep, onPlay }) {
       const resolve = (rel) => {
@@ -1583,7 +1583,7 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
         ...figureEntries.map((f) => React.createElement('span', { key: `${f.slot}:${f.file}`, style: PILL_SOFT, title: f.file }, `${slotName[f.slot] ?? f.slot} ${f.file.split('/').pop()}`)),
         stage.bgm && React.createElement('span', { style: PILL_SOFT }, `BGM ${stage.bgm.split('/').pop()}`));
       // 预览卡内部：舞台按可用高度反向定尺寸（height: 100% + 16:9 + max-width: 100%，横向居中），
-      // 步进条与资源胶囊在舞台正下方居中、与舞台同宽（宽度跟随舞台实测值）
+      // 步进条与资源胶囊在舞台正下方居中、与舞台同宽（宽度跟随舞台的实际尺寸）
       return React.createElement(React.Fragment, null, frame, stepBar, pills);
     }
 
@@ -1694,7 +1694,7 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
      * 只读剧情分支图：左 → 右的路线轨道画布（原生 SVG，无图布局库）。图由 Host 的 buildStoryGraph 算好：节点带 x / y / 路线色 / 角色，
      * 连线带控制点（curve 相邻层贝塞尔 / route 跨层绕行 / loop 回边绕到图下方）。
      * 画布：固定高度（嵌入 280px，全屏 88vh）的点阵工程画布，拖拽平移、Ctrl + 滚轮缩放；首次「适应画布」对齐且不超过 1:1。
-     * 节点固定 172×52：白卡片 + 柔和阴影 + 左侧 3.5px 路线色条，12.5px 加粗标题（超长省略）+ 10.5px 等宽文件名（没有中文标题就单行），
+     * 节点固定 172×52：卡片 + 柔和阴影 + 左侧 3.5px 路线色条，12.5px 加粗标题（超长省略）+ 10.5px 等宽文件名（没有中文标题就单行），
      * 右上角微标 ▶ 入口 / ⑂ 分支 / ★ 终幕 / ⚠ 孤立（孤立琥珀虚线框、缺失灰虚线框）。连线 1.75px 继承路线色，默认微透；
      * choose 文案在曲线中段以白底胶囊显示；断链红色虚线。Hover 节点：整条剧情线高亮，其余降到 0.18，右上角浮出 ▶ 从此幕试玩。
      * 点节点进入脚本；点连线或胶囊跳到源文件的 choose: / changeScene: 行（复用引用跳转的 jumpToRef 链路）。
@@ -1760,11 +1760,11 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
       // moved：这次手势（从 pointerdown 到 pointerup）是否拖动过。拖动结束后的那个 pointerup / click 不激活节点；
       // 下一次 pointerdown 先清零，所以不存在「拖过一次之后节点永远点不开」的卡死态
       const movedRef = useRef(false);
-      // interacted：用户拖过 / 缩过 / 定位过就不再自动适应；layoutKey 变了（图真的变了）才重新接管
+      // interacted：用户拖过 / 缩过 / 定位过之后，视口尺寸变化不触发自动适应；layoutKey 变了（图真的变了）才重新接管
       const interactedRef = useRef(false);
       const layoutRef = useRef(null);
       // 量视口（ResizeObserver）：侧栏拖宽、窄 / 双栏切换、全屏弹层都会改变视口尺寸。只要用户没漫游过，每次尺寸变化都重新
-      // 「适应画布」居中——页签在隐藏状态下挂载时量到的是 0，等它可见尺寸到了再算，绝不卡在过期的比例或飘出右边界
+      // 「适应画布」居中——页签在隐藏状态下挂载时量到的是 0，等它可见尺寸到了再算，始终按当前视口居中
       useIsomorphicLayoutEffect(() => {
         const el = viewportRef.current;
         if (!el || typeof ResizeObserver === 'undefined') return;
@@ -1798,7 +1798,7 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
         return () => el.removeEventListener('wheel', onWheel);
       }, []);
       const onPointerDown = (e) => {
-        // 任何按键的按下都先复位手势状态：上一轮拖拽若没收到 pointerup（在窗口外松手），也不会把节点永久锁成「拖过」
+        // 任何按键的按下都先复位手势状态：上一次拖拽若没收到 pointerup（在窗口外松手），也不会把节点永久锁成「拖过」
         movedRef.current = false;
         setDragging(false);
         if (e.button !== 0) return;
@@ -1872,7 +1872,7 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
           React.createElement(IconButton, { label: t.graphZoomFit, style: iconStyle, onClick: fit }, ICONS.fit),
           onFullscreen && React.createElement(IconButton, { label: t.graphFullscreen, style: iconStyle, onClick: onFullscreen }, ICONS.expand),
           onClose && React.createElement(IconButton, { label: t.graphFullscreenClose, style: iconStyle, onClick: onClose }, ICONS.close),
-          // 操作提示收进 ? 的 tooltip，不再在画布左下角常驻压占空间
+          // 操作提示收进 ? 的 tooltip，不占画布
           React.createElement(IconButton, { label: onClose ? `${t.graphHint} · ${t.graphFullscreenClose}` : t.graphHint, style: iconStyle }, ICONS.help)));
       // SVG：每种路线色一个箭头 marker；节点卡片的柔和一个 feDropShadow。状态色取 P 表（SVG 属性里用 hex，不依赖 var()）
       const colourOf = (lane) => (lane.broken ? P.danger : lane.color ?? P.trunk);
@@ -1969,8 +1969,8 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
         React.createElement('div', { ref: viewportRef, 'data-graph': 'viewport', role: 'group', 'aria-label': t.graphLabel,
           onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp,
           style: { position: 'relative', flex: '1 1 auto', minHeight: 0, ...dots, cursor: dragging ? 'grabbing' : 'grab', touchAction: 'none', overflow: 'hidden' } },
-          // SVG 本身铺满视口容器，平移 / 缩放只作用在内部 <g>：根 <svg> 的盒子（UA 默认 overflow:hidden）永远不会裁掉节点，
-          // 画布边缘卡片的投影也不再被 svg 边界切掉
+          // SVG 本身铺满视口容器，平移 / 缩放只作用在内部 <g>：根 <svg> 的盒子（UA 默认 overflow:hidden）不会裁掉节点，
+          // 画布边缘卡片的投影也不会被 svg 边界切掉
           React.createElement('svg', { width: '100%', height: '100%', style: { position: 'absolute', inset: 0, display: 'block', userSelect: 'none' } },
             React.createElement('g', { transform: `translate(${view.x} ${view.y}) scale(${view.scale})` }, defs, ...lanePaths, ...capsules, ...cards, ...hotLabels))));
     }
@@ -2072,7 +2072,7 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
       useEffect(() => { if (!bindCommands) return; return bindCommands({ refresh: () => load(true) }); }, [bindCommands, load]);
 
       // 冲突防护：编辑器打开时，快照里这个文件的指纹变了，说明 Agent 改过它。
-      // 我没改动 → 静默重读；我有未保存修改 → 亮冲突横幅，让用户选重新加载或仍然覆盖。
+      // 面板端没有改动 → 静默重读；面板端有未保存修改 → 亮冲突横幅，让用户选重新加载或仍然覆盖。
       const dir = state.path ? state.path.replace(/\/?\.webgal-status\.json$/, '').replace(/^\.\//, '') || '.' : null;
       const snapshotHash = view === 'script' && target ? state.status?.sceneHashes?.[target.scene] : undefined;
       useEffect(() => {
@@ -2130,7 +2130,7 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
           if (d.severity === 'error') entry.errors += 1; else entry.warnings += 1;
         }
         const chapterTitle = (id) => chapters.find((c) => c.id === id)?.title || id;
-        // 资源引用位置（快照 assetRefs：{ "<dir>/<file>": [{ scene, line }] }）。兼容旧的纯计数快照：数字视为 n 处但无位置
+        // 资源引用位置（快照 assetRefs：{ "<dir>/<file>": [{ scene, line }] }）。兼容纯计数形式：数字视为 n 处但无位置
         const assetRefs = Object.fromEntries(Object.entries(s.assetRefs ?? {}).map(([key, value]) => [key, Array.isArray(value) ? value : (typeof value === 'number' && value > 0 ? Array.from({ length: value }, () => ({ scene: null, line: null })) : [])]));
         const refCount = (rel) => assetRefs[rel]?.length ?? 0;
         // 未使用素材：有文件、0 处引用；「清理未用」按钮 / 确认浮层按分类列出，默认全选
@@ -2244,8 +2244,8 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
           React.createElement(IconButton, { label: updated ? `${t.refresh} · ${updating ? t.updating : `${t.lastUpdated} ${updated.toLocaleTimeString()}`}` : t.refresh, className: updating ? 'webgal-spin' : undefined, onClick: () => load(true) }, ICONS.refresh));
 
         // ── 概览区块 ─────────────────────────────────────────────────────────────────
-        // 总览布局：预览在跑且容器 ≥ 1080 才分两栏——左栏预览 + 诊断，右栏管理卡片固定 440~520px（不再被挤到 30%，章节卡 / 分支图 / 资源条目舒展），
-        // 左栏 sticky 跟随滚动（顶栏 44px 吸顶 + 10px 间距），右侧长列表滚动时左侧不再露出大片空白；其余情况单栏。二级视图只渲染自己的吸顶栏。
+        // 总览布局：预览在跑且容器 ≥ 1080 才分两栏——左栏预览 + 诊断，右栏管理卡片固定 440~520px（章节卡 / 分支图 / 资源条目有足够宽度），
+        // 左栏 sticky 跟随滚动（顶栏 44px 吸顶 + 10px 间距），右侧长列表滚动时左侧始终可见；其余情况单栏。二级视图只渲染自己的吸顶栏。
         const wide = width >= TWO_COLUMN_WIDTH && view === 'overview' && !!s.preview;
         // 钉住了开场场景（预览页还没连上时的兜底）标题旁挂一枚胶囊提示，重新加载按钮改为「从头重新加载」（顺带解除钉住）。
         // 编辑器同步已连上时 ▶ 走 WebSocket 跳幕，不钉不重载，只显示「已连接」。
@@ -2392,7 +2392,7 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
       themeFromMarkers,
       luminance,
       apply(ctx) {
-        // 在 apply 时把要用的服务都取出来绑好，之后的回调不再碰 ctx：
+        // 在 apply 时把要用的服务都取出来绑好，之后的回调不碰 ctx：
         // Cordis 上下文一旦失活，ctx.xxx 会抛 "cannot get required service in inactive context"，
         // 而这些回调是右侧栏渲染指南页时调用的——抛错会被侧栏的错误边界吃掉，整个侧栏内容消失。
         const getLocale = ctx.locale.getSnapshot.bind(ctx.locale);
