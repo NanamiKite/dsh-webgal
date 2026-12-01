@@ -5,7 +5,8 @@
  * 边两端出现的场景，去重后每个场景文件一个节点。主标题优先章节的中文标题，没有就退回文件名（面板单行显示）。
  * 边：大纲声明的分支（章节 → 章节，按各自场景解析）+ 剧本里实际的 choose: / changeScene: 跳转（choose 保留选项文案作边标签，
  * changeScene 标签为 "→"；choose 目标没有 .txt 后缀是本文件内的 label 跳转，不算场景边）。目标不是现有场景文件的边标 broken。
- * 同一对 from→to 的多条边共用一条 lane：一种路线色、一条连线、首个有文案的标签做胶囊。
+ * 剧本边带 line（语句的物理行号）；同一对 from→to 的多条边共用一条 lane：一种路线色、一条连线、首个有文案的标签做胶囊，
+ * lane.scene / lane.sourceLine 指向源文件与跳转所在行，面板点连线就跳到那一行。
  * 状态：role = start / branch（出度 ≥ 2）/ ending（入口可达且出度 0）/ orphan（入口不可达）/ normal；parents / children 是直接上下游。
  * 路线分色：入口、主干、汇合节点（入度 ≠ 1）用板岩蓝；分支节点的各条出边依次取 6 色板，并沿「入度 1 的独占下游」继承传播。
  * 布局（左 → 右）：去掉 DFS 回边后按最长路径分层（X 轴 = 剧情推进），层内 2 轮重心排序减少交叉（Y 轴 = 并行轨道），每列垂直居中，
@@ -42,11 +43,12 @@ export function buildStoryGraph(statements, sceneFiles, story = null) {
   }
   const edges = [];
   const seen = new Set();
-  const push = (from, to, label, source, hasText) => {
+  /** line：剧本跳转所在语句的物理行号（1-based），大纲分支没有行（null）；面板点连线时据此跳到 choose: / changeScene: 那一行 */
+  const push = (from, to, label, source, hasText, line = null) => {
     const key = `${from}\u0000${to}\u0000${label}`;
     if (seen.has(key)) return;
     seen.add(key);
-    edges.push({ from, to, label, source, hasText, broken: !existing.has(to) });
+    edges.push({ from, to, label, source, hasText, line, broken: !existing.has(to) });
   };
   for (const ch of chapters) {
     for (const b of ch.branches ?? []) {
@@ -58,10 +60,10 @@ export function buildStoryGraph(statements, sceneFiles, story = null) {
   // 剧本里的实际跳转：changeScene 一定是场景；choose 的目标没有 .txt 后缀是本文件内的 label 跳转（linter 同样按 jumpLabel 处理）
   for (const s of statements) {
     if (s.kind !== 'command') continue;
-    if (s.command === 'changeScene') { if (s.content) push(s.scene, normalize(s.content), '→', 'script', false); continue; }
+    if (s.command === 'changeScene') { if (s.content) push(s.scene, normalize(s.content), '→', 'script', false, s.line); continue; }
     if (s.command === 'choose') {
       for (const option of parseOptions(s.content)) {
-        if (option.target && /\.txt$/i.test(option.target.trim())) push(s.scene, normalize(option.target), option.text || option.target, 'script', !!option.text && option.text !== option.target);
+        if (option.target && /\.txt$/i.test(option.target.trim())) push(s.scene, normalize(option.target), option.text || option.target, 'script', !!option.text && option.text !== option.target, s.line);
       }
     }
   }
@@ -241,7 +243,8 @@ export function buildStoryGraph(statements, sceneFiles, story = null) {
       points = [{ x: a.x + NODE_W, y: centreY(a) }, { x: gapRight(a.layer), y }, { x: gapX(b.layer), y }, { x: b.x, y: centreY(b) }];
     }
     const link = broken ? null : linkOf.get(pair(from, to));
-    const lane = { from, to, broken, kind, points, color: link ? linkColor(link) : null, labels: laneEdges.filter((e) => e.hasText).map((e) => e.label) };
+    // scene / sourceLine：连线对应的源文件与行（同一对节点的多条边取第一条有行号的——大纲分支没有行，剧本跳转有）
+    const lane = { from, to, broken, kind, points, color: link ? linkColor(link) : null, labels: laneEdges.filter((e) => e.hasText).map((e) => e.label), scene: from, sourceLine: laneEdges.find((e) => e.line != null)?.line ?? null };
     for (const e of laneEdges) laneOfEdge.set(e, lanes.length);
     lanes.push(lane);
   };

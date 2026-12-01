@@ -257,6 +257,22 @@ test('a 24-scene branching script with a cycle lays out deterministically, quick
   assert.deepEqual(traceLine(g, 'nope.txt'), { ancestors: [], descendants: [] }, 'an unknown id traces nothing');
 });
 
+test('edges record the physical line of their choose: / changeScene: statement; lanes expose scene + sourceLine for the panel', () => {
+  const scenes = { 'start.txt': '; 开场\nchangeScene:chapter1.txt;', 'chapter1.txt': 'WebGAL:你好;\nchoose:去天台:chapter2_soyo.txt|留在教室:chapter2_anon.txt;\nlabel:x;', 'chapter2_soyo.txt': 'changeScene:ending.txt;', 'chapter2_anon.txt': 'WebGAL:完;', 'ending.txt': 'WebGAL:完;' };
+  const story = { chapters: [{ id: 'rooftop', title: '放学后的天台', scene: 'chapter1.txt', branches: [{ label: '跟素世走', to: 'soyo' }] }, { id: 'soyo', title: '她记得', scene: 'chapter2_soyo.txt' }] };
+  const g = build(scenes, story);
+  const edge = (from, to, source) => g.edges.find((e) => e.from === from && e.to === to && e.source === source);
+  assert.equal(edge('start.txt', 'chapter1.txt', 'script').line, 2, 'the changeScene sits on physical line 2 (after the comment)');
+  assert.equal(edge('chapter1.txt', 'chapter2_soyo.txt', 'script').line, 2, 'the choose sits on line 2');
+  assert.equal(edge('chapter1.txt', 'chapter2_soyo.txt', 'story').line, null, 'outline branches carry no line');
+  const lane = laneBetween(g, 'chapter1.txt', 'chapter2_soyo.txt');
+  assert.deepEqual([lane.scene, lane.sourceLine], ['chapter1.txt', 2], 'the lane names the source scene and takes the line from its script edge, not the outline edge');
+  assert.equal(laneBetween(g, 'chapter2_soyo.txt', 'ending.txt').sourceLine, 1, 'a changeScene on the first line');
+  // 只有大纲分支、剧本里没有对应跳转的 lane：sourceLine 为 null，面板只打开源场景不跳行
+  const outlineOnly = build({ 'start.txt': 'WebGAL:嗨;' }, { chapters: [{ id: 'a', title: 'A', scene: 'start.txt', branches: [{ label: 'x', to: 'b' }] }, { id: 'b', title: 'B', scene: 'b.txt' }] });
+  assert.equal(laneBetween(outlineOnly, 'start.txt', 'b.txt').sourceLine, null);
+});
+
 test('edgePath and labelPoint describe the two lane shapes', () => {
   const curve = [{ x: 10, y: 20 }, { x: 106, y: 40 }];
   assert.equal(edgePath(curve), 'M10,20 C58,20 58,40 106,40', 'two points: a horizontal bezier with the control points at the midpoint');
