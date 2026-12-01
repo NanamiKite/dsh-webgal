@@ -13,6 +13,7 @@ test('refreshStatus writes a snapshot with story, scenes, assets, diagnostics an
     ...VALID_PROJECT,
     'game/story.json': JSON.stringify({ title: 'Starlight', chapters: [{ id: 'ch1', scene: 'start.txt' }] }),
     'game/scene/orphan.txt': 'WebGAL:lost;\n',
+    'assets_meta.json': JSON.stringify({ 'bgm/summer.mp3': { description: 'Calm theme' } }),
   });
   const status = refreshStatus(dir, { preview: fakePreview({ running: true, url: 'http://127.0.0.1:1234/', runtime: '4.6.7', startScene: 'chapter2.txt' }) });
   assert.equal(status.title, 'Starlight');
@@ -28,6 +29,11 @@ test('refreshStatus writes a snapshot with story, scenes, assets, diagnostics an
   assert.equal(status.sceneHashes['start.txt'], hashText(readFileSync(path.join(dir, 'game/scene/start.txt'), 'utf8')));
   assert.equal(status.storyHash, hashText(JSON.stringify(status.story)));
   assert.deepEqual(status.assetSources, {});
+  // 资源描述与引用计数：描述来自 assets_meta.json；引用按 linter 的规则数语句（start.txt 引 bg/room.jpg、hero/smile.png、summer.mp3、V3.ogg、rain.wav 各一次）
+  assert.deepEqual(status.assetDescriptions, { 'bgm/summer.mp3': 'Calm theme' });
+  assert.deepEqual(status.assetRefs, {
+    'background/bg/room.jpg': 1, 'figure/hero/smile.png': 1, 'bgm/summer.mp3': 1, 'vocal/V3.ogg': 1, 'vocal/rain.wav': 1,
+  });
   assert.deepEqual(status.summary, { files: 3, errors: 0, warnings: 1 });
   assert.equal(status.diagnostics[0].code, 'ORPHAN_SCENE');
   assert.equal(status.diagnosticsTruncated, 0);
