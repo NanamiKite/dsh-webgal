@@ -83,7 +83,7 @@ window.__ModuleLoader__.load({
         template: (name) => `; ${name}\n; 每条语句以分号结尾；资源放在 game/background、game/figure、game/bgm、game/vocal。\n`,
         dropHint: '拖到这里，或点击选择文件', dropActive: '松开即导入', replaceHint: '拖到这里替换', replace: '替换', deleteAsset: '删除',
         deleteAsk: (rel) => `删除 game/${rel}？引用它的脚本会报错。`,
-        placeholder: '占位', uploaded: '上传', addFile: '添加文件',
+        placeholder: '占位', addFile: '添加文件',
         play: '试听', pause: '停止', needPreview: '启动预览后可用',
         refs: (n) => `${n} 处引用`, unused: '未使用', enlarge: '放大预览', closePreview: '关闭预览',
         deleteAskRef: (rel, n) => `删除 game/${rel}？有 ${n} 处剧本引用它，删掉会报 ASSET_NOT_FOUND。`,
@@ -134,7 +134,7 @@ window.__ModuleLoader__.load({
         template: (name) => `; ${name}\n; One statement per line, each ending with ";"; resources live under game/background, game/figure, game/bgm, game/vocal.\n`,
         dropHint: 'Drop files here or click to pick', dropActive: 'Drop to import', replaceHint: 'Drop here to replace', replace: 'Replace', deleteAsset: 'Delete',
         deleteAsk: (rel) => `Delete game/${rel}? Scripts that reference it will report an error.`,
-        placeholder: 'placeholder', uploaded: 'uploaded', addFile: 'Add file',
+        placeholder: 'placeholder', addFile: 'Add file',
         play: 'Play', pause: 'Stop', needPreview: 'Available once the preview is running',
         refs: (n) => `${n} reference${n === 1 ? '' : 's'}`, unused: 'unused', enlarge: 'Enlarge', closePreview: 'Close preview',
         deleteAskRef: (rel, n) => `Delete game/${rel}? ${n} script reference${n === 1 ? '' : 's'} will report ASSET_NOT_FOUND.`,
@@ -578,6 +578,13 @@ window.__ModuleLoader__.load({
           if (currentAudio.el === el) currentAudio.el = null;
         };
       }, []);
+      // url 变化（替换 / 跨后缀改名后 ?v= 更新）：先停再换源，否则浏览器会继续播旧的缓冲
+      useEffect(() => {
+        const el = ref.current;
+        if (!el || el.currentSrc === '' || !el.src) return;
+        if (!el.paused) el.pause();
+        el.load();
+      }, [url]);
       const toggle = () => {
         const el = ref.current;
         if (!el) return;
@@ -598,8 +605,9 @@ window.__ModuleLoader__.load({
         playing && React.createElement('span', { 'aria-hidden': true, style: { position: 'absolute', left: 6, right: 6, bottom: 4, height: 2, borderRadius: 1, background: T.accent, transformOrigin: 'left', transform: `scaleX(${progress})`, transition: 'transform .2s linear' } }));
     }
 
-    /** 预览服务提供的素材 URL（game/ 由工程目录托管）；服务没跑时为 null，缩略图与试听退回禁用态。 */
-    const assetUrl = (baseUrl, rel) => (baseUrl ? `${baseUrl}game/${rel.split('/').map(encodeURIComponent).join('/')}` : null);
+    /** 预览服务提供的素材 URL（game/ 由工程目录托管）；服务没跑时为 null，缩略图与试听退回禁用态。
+     *  version 给出时附 ?v=<mtime>：同名替换 / 跨后缀替换后浏览器不会继续用缓存的旧缩略图、旧音频。 */
+    const assetUrl = (baseUrl, rel, version) => (baseUrl ? `${baseUrl}game/${rel.split('/').map(encodeURIComponent).join('/')}${version ? `?v=${encodeURIComponent(version)}` : ''}` : null);
     /** 大纲里的 figure 引用（"soyo.png" / "figure/soyo.png" / "game/figure/soyo.png"）→ 与 figure 资源区同形的 "<dir>/<file>" 相对路径。 */
     const figureRel = (ref) => `figure/${String(ref).replace(/^game\//, '').replace(/^figure\//, '')}`;
     const leaveWhenOutside = (setOver) => (e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOver(false); };
@@ -632,12 +640,12 @@ window.__ModuleLoader__.load({
      * hover 浮现「替换 / 删除」。第一行：缩略图（背景 16:9、立绘棋盘格；点击放大）或试听钮、文件名、来源标签同行；
      * 第二行吃掉右侧空白：assets_meta.json 的描述 + 引用次数（未使用淡灰），超长省略号。音频的 占位 标签与文件名同行，不再另起一行。
      */
-    function AssetCard({ kind, file, source, description, refs, t, disabled, baseUrl, onReplace, onDelete, onEnlarge }) {
+    function AssetCard({ kind, file, source, description, refs, t, disabled, baseUrl, version, onReplace, onDelete, onEnlarge }) {
       const rel = `${kind}/${file}`;
       const [over, setOver] = useState(false);
       const [hover, setHover] = useState(false);
       const inputRef = useRef(null);
-      const url = assetUrl(baseUrl, rel);
+      const url = assetUrl(baseUrl, rel, version);
       const image = kind === 'background' || kind === 'figure';
       const thumbStyle = kind === 'background' ? THUMB_BG : THUMB_FIGURE;
       const placeholderThumb = React.createElement('span', { title: t.needPreview, style: { ...thumbStyle, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: T.label3 } }, ICONS.image);
@@ -661,21 +669,21 @@ window.__ModuleLoader__.load({
         React.createElement('div', { style: { flex: 1, minWidth: 0 } },
           React.createElement('div', { style: { ...style.row, gap: 6 } },
             Code(file, { color: T.label1 }),
-            source === 'placeholder' && Tag(t.placeholder, T.warn),
-            source === 'upload' && Tag(t.uploaded, T.label2)),
+            source === 'placeholder' && Tag(t.placeholder, T.warn)),
           meta && React.createElement('div', { title: meta, style: { ...style.ellipsis, fontSize: 11, color: T.label2, marginTop: 1 } }, meta)),
         React.createElement('div', { style: { ...style.row, gap: 2, flex: 'none', opacity: hover || over ? 1 : 0, pointerEvents: hover ? 'auto' : 'none' } },
           React.createElement(IconButton, { label: t.replace, disabled, onClick: stop(() => inputRef.current?.click()) }, ICONS.swap),
           React.createElement(IconButton, { label: t.deleteAsset, tone: 'danger', disabled, onClick: stop(() => onDelete(rel)) }, ICONS.trash)),
-        React.createElement('input', { ref: inputRef, type: 'file', accept: ACCEPT[kind], disabled, style: { display: 'none' },
-          onChange: (e) => { if (e.target.files.length) onReplace(rel, e.target.files); e.target.value = ''; } }));
+        React.createElement('input', { ref: inputRef, type: 'file', disabled, style: { display: 'none' },
+          // 替换不按 accept 过滤：占位 .wav 换成 .mp3/.ogg 是合法的，Host 会按新后缀落盘并改写引用
+          onChange: (e) => { const picked = Array.from(e.target.files ?? []); e.target.value = ''; if (picked.length) onReplace(rel, picked); } }));
     }
 
     /**
      * 一个素材分类：空的时候整块是投放区（居中一句拖拽提示，点一下选文件）；
      * 有文件时外框细实线、只在拖拽经过时变蓝色虚线，标题栏右侧一个紧凑的「+」。
      */
-    function AssetZone({ kind, files, sources, descriptions, refs, accept, busy, t, onImport, baseUrl, onDelete, onEnlarge }) {
+    function AssetZone({ kind, files, sources, descriptions, refs, mtimes, accept, busy, t, onImport, baseUrl, onDelete, onEnlarge }) {
       const [over, setOver] = useState(false);
       const inputRef = useRef(null);
       const empty = files.length === 0;
@@ -698,7 +706,7 @@ window.__ModuleLoader__.load({
                 React.createElement('strong', null, kind), React.createElement('span', { style: style.muted }, `· ${files.length}`),
                 React.createElement('span', { style: { flex: 1 } }),
                 React.createElement(IconButton, { label: `${t.addFile} · ${kind}`, onClick: pick, disabled: busy }, ICONS.plus)),
-              files.map((file) => React.createElement(AssetCard, { key: file, kind, file, source: sources[`${kind}/${file}`], description: descriptions?.[`${kind}/${file}`], refs: refs?.[`${kind}/${file}`] ?? null, t, disabled: busy, baseUrl,
+              files.map((file) => React.createElement(AssetCard, { key: file, kind, file, source: sources[`${kind}/${file}`], description: descriptions?.[`${kind}/${file}`], refs: refs?.[`${kind}/${file}`] ?? null, t, disabled: busy, baseUrl, version: mtimes?.[`${kind}/${file}`],
                 onReplace: (rel, list) => onImport(kind, list, rel), onDelete, onEnlarge }))));
     }
 
@@ -1122,14 +1130,18 @@ window.__ModuleLoader__.load({
           }
         }, CONFLICT);
         const importAssets = (kind, fileList, replace) => guarded(async () => {
-          for (const blob of fileList) {
-            const text = await bridge.run({ a: 'asset', dir, kind, ...(replace ? { replace } : {}) }, [blob]);
+          const files = Array.from(fileList ?? []);
+          if (files.length === 0) return;
+          // 替换：第一个文件落到目标路径（Host 处理同名覆盖 / 换后缀并改写引用），其余文件按新增导入
+          for (const [index, blob] of files.entries()) {
+            const target = index === 0 ? replace : undefined;
+            const text = await bridge.run({ a: 'asset', dir, kind, ...(target ? { replace: target } : {}) }, [blob]);
             // Host 不覆盖同名文件；用户确认后再提交一次覆盖。替换（replace）由 Host 强制覆盖，路径不变
             const kept = text.match(/^Kept existing game\/(\S+)/);
             if (kept && window.confirm(t.overwriteAsk(kept[1]))) await bridge.run({ a: 'asset', dir, kind, overwrite: true }, [blob]);
           }
           await load(true);
-        });
+        }, /^CONFLICT:/);
         /** 删除素材：被剧本引用时确认框直接说出有几处（删了会报 ASSET_NOT_FOUND），没引用就是普通确认。 */
         const deleteAsset = (kind, rel) => {
           const n = assetRefs[rel] ?? null;
@@ -1236,12 +1248,12 @@ window.__ModuleLoader__.load({
                 c.name ? Code(c.id) : null,
                 c.role && React.createElement('span', { style: { ...style.muted, ...style.ellipsis } }, c.role),
                 React.createElement('span', { style: { flex: 1 } }),
-                rel && React.createElement(FigureThumb, { name: c.figure, url: figureFiles.has(rel.slice('figure/'.length)) ? assetUrl(s.preview, rel) : null }));
+                rel && React.createElement(FigureThumb, { name: c.figure, url: figureFiles.has(rel.slice('figure/'.length)) ? assetUrl(s.preview, rel, s.assetMtimes?.[rel]) : null }));
             });
         const characterCard = React.createElement(Card, { title: `${t.characters} · ${characters.length}`, actions: React.createElement(IconButton, { label: t.addCharacter, onClick: () => switchTab('outline', { addCharacter: true }) }, ICONS.plus) }, characterRows);
         const assetsCard = React.createElement(Card, { title: t.assets },
           React.createElement('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8 } },
-            ASSET_KINDS.map((kind) => React.createElement(AssetZone, { key: kind, kind, files: assetFiles(kind), sources: s.assetSources ?? {}, descriptions: assetDescriptions, refs: assetRefs, accept: ACCEPT[kind], busy, t, baseUrl: s.preview, onImport: importAssets, onDelete: (rel) => deleteAsset(kind, rel), onEnlarge: setLightbox }))));
+            ASSET_KINDS.map((kind) => React.createElement(AssetZone, { key: kind, kind, files: assetFiles(kind), sources: s.assetSources ?? {}, descriptions: assetDescriptions, refs: assetRefs, mtimes: s.assetMtimes ?? {}, accept: ACCEPT[kind], busy, t, baseUrl: s.preview, onImport: importAssets, onDelete: (rel) => deleteAsset(kind, rel), onEnlarge: setLightbox }))));
 
         const body = view === 'script' && target
           ? React.createElement(ScriptEditor, { t, target, setTarget, diagnostics, scenes: s.scenes ?? [],
