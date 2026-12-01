@@ -8,7 +8,7 @@
 
 1. 在 DSH 的 **Plugins** 页选择 **Add plugin**，填本仓库目录。
 2. 从 [WebGAL Releases](https://github.com/OpenWebGAL/WebGAL/releases) 下载 `WebGAL-<version>-web.zip`，让 Agent 调用 `webgal_runtime_install` 装上（一次性）。
-3. 新开一个会话，让 Agent 用 `webgal_init` 建工程，`webgal_story` 定人物和章节——或者直接在右侧边栏的「WebGAL 工程」页签里点「创建工程」。
+3. 新开一个会话，让 Agent 用 `webgal_init` 建工程，`webgal_story` 定人物和章节——或者直接在右侧边栏的「WebGAL」页签里点「创建工程」。
 4. Agent 逐章用 `webgal_write_scene` 写剧本，每次写入都返回带文件和行号的诊断；你也可以在面板里点章节自己写，保存走同一条校验。
 5. 诊断里的 `ASSET_NOT_FOUND` 会指明用 `webgal_asset` 生成哪个素材；把现成的图片、音频拖进面板的投放区也行。
 6. 面板里点「启动预览」就能看到真实游戏画面；游戏是 16:9 横屏，「弹出横屏窗口」把页签浮成一个横向面板。

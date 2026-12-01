@@ -16,7 +16,7 @@ webgal_lint_scene          全工程复查，直到零诊断
 webgal_preview             启动本地预览，在浏览器试玩真实游戏
 ```
 
-跨会话继续时先 `webgal_story read`，再写下一章。右侧边栏的「WebGAL 工程」面板会随每次工具调用自动刷新。
+跨会话继续时先 `webgal_story read`，再写下一章。右侧边栏的「WebGAL」面板会随每次工具调用自动刷新。
 
 ## webgal_init
 

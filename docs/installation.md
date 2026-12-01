@@ -6,7 +6,7 @@
 
 **Agent**：让 DSH 执行 `plugin_manager` 的 `install_bundle`，`target` 填本仓库的绝对路径。
 
-安装后 profile 的 `package.json` 多一条 `link:` 依赖，Loader 行 `webgal` 指向 `@local/dsh-webgal`。八个工具对所有使用该 profile 的 Session 生效；浏览器半侧会在右侧边栏注册一个「WebGAL 工程」页签，Host 半侧注册一条供面板使用的 `/webgal` 命令。
+安装后 profile 的 `package.json` 多一条 `link:` 依赖，Loader 行 `webgal` 指向 `@local/dsh-webgal`。八个工具对所有使用该 profile 的 Session 生效；浏览器半侧会在右侧边栏注册一个「WebGAL」页签，Host 半侧注册一条供面板使用的 `/webgal` 命令。
 
 ## 更新代码
 
@@ -14,7 +14,7 @@
 
 ## 侧边栏面板
 
-右侧边栏的「WebGAL 工程」页签是一个编辑器：编辑大纲和脚本、拖放素材、启动和嵌入横屏预览，详见 [侧边栏面板](panel.md)。这里只说它怎么找到工程、怎么刷新。
+右侧边栏的「WebGAL」页签是一个编辑器：编辑大纲和脚本、拖放素材、启动和嵌入横屏预览，详见 [侧边栏面板](panel.md)。这里只说它怎么找到工程、怎么刷新。
 
 - 工程定位：面板用 DSH 的 `remote.workspaceFiles.search` 在会话工作区内找 `.webgal-status.json`——每个会改动工程的工具或面板操作执行后都会重写这个文件。工程可以在工作区任意深度；有多个时取路径最短的，并把路径显示在标题下方。
 - 自动刷新：面板订阅该文件的 `changes()` 流，每次写入后面板自动更新，不需要手动点刷新。
