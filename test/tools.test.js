@@ -181,8 +181,10 @@ test('runtime install → preview serves the engine merged with the project; lis
     assert.ok(existsSync(path.join(runtimeDir, '4.6.7', 'index.html')));
     assert.equal(existsSync(path.join(cwd, 'demo', 'index.html')), false, 'runtime is not copied into the project');
   } finally {
-    // 先关服务器再让 makeProject 的 after 钩子删目录，否则 Windows 下 rmSync 会遇到未释放的句柄
+    // 先关服务器再让 makeProject 的 after 钩子删目录，否则 Windows 下 rmSync 会遇到未释放的句柄；
+    // 给 close 一拍让 keep-alive 连接与 upgrade 过的 socket 真正断开
     await preview.stopAll();
+    await new Promise((done) => setTimeout(done, 50));
   }
 });
 

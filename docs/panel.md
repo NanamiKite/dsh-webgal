@@ -58,7 +58,12 @@
 
 浏览器先把文件上传给 DSH 拿一个回执，再把回执作为 `/webgal asset` 命令的附件交给 Host；Host 按原始字节、原扩展名写进对应目录，`assets_meta.json` 里记 `source: "upload"`。
 
-每个已有素材是一个浅灰实底条目：第一行是缩略图或试听钮、文件名、来源标签（占位 / 上传，与文件名同行）；第二行吃掉右侧空白，显示 `assets_meta.json` 里的描述和这个资源在全部场景里被多少条语句引用（`2 处引用`；一次都没用到显示淡灰的 `未使用`；没有 meta 也没计数就不显示），超长用省略号截断，完整文字在 tooltip。hover 时浮现 **替换**（选一个文件）和 **删除**（平时淡灰、hover 变红；确认后删文件并清掉 `assets_meta.json` 条目，被剧本引用时确认框直接说有几处、删了会报 `ASSET_NOT_FOUND`）两个快捷操作。**把文件拖到条目上就是同名替换**：Host 用条目的原路径落盘，`assets_meta.json` 的来源改成 `upload`，剧本里的引用一个字都不用改。替换要求扩展名一致（`.png` 换 `.png`），否则报错而不是悄悄改成另一个文件名。
+每个已有素材是一个浅灰实底条目：第一行是缩略图或试听钮、文件名、来源标签（只有 `placeholder` 才显示橙色「占位」；用户上传的普通素材不另加标签）；第二行吃掉右侧空白，显示 `assets_meta.json` 里的描述和这个资源在全部场景里被多少条语句引用（`2 处引用`；一次都没用到显示淡灰的 `未使用`；没有 meta 也没计数就不显示），超长用省略号截断，完整文字在 tooltip。hover 时浮现 **替换**（选一个文件）和 **删除**（平时淡灰、hover 变红；确认后删文件并清掉 `assets_meta.json` 条目，被剧本引用时确认框直接说有几处、删了会报 `ASSET_NOT_FOUND`）两个快捷操作。**把文件拖到条目上就是同名替换**，两条路走同一个 Host 动作：
+
+- 新文件与原文件**后缀相同** → 直接同名覆盖，`assets_meta.json` 来源改成 `upload`，剧本引用一个字不动。
+- 后缀**不同**（典型：占位的 `after_school.wav` 换成上传的 `.mp3` / `.ogg`）→ 保持主文件名、换用新后缀落盘（`after_school.mp3`），删除旧文件，`assets_meta.json` 的条目搬到新键并标为 `upload`，并**确定性地改写**所有引用：`game/scene/*.txt` 中以该文件为内容的语句（`bgm` / `changeBg` / `changeFigure` / `playEffect` / `unlockBgm` / `miniAvatar` / `unlockCg`，按 linter 同一套目录规则精确匹配，保留 `-参数` 和原有写法——裸文件名仍写裸文件名、带目录的仍带目录）、`game/story.json` 里人物的 `figure`。其他资源（比如恰好同名的 `changeBg:summer.mp3`）不会被误伤。
+
+替换的文件选择框**不按扩展名过滤**（否则占位 `.wav` 永远换不成 `.mp3`）；失败会以红色横幅显示 Host 的原文，不会静默。替换成功后资源列表立即刷新，所有缩略图 / 音频地址带 `?v=<文件 mtime>`，浏览器不会继续显示旧图或播旧音频；正在播放的条目被替换时先停止再重新加载。
 
 缩略图：`background` 是 16:9 宽屏（`object-fit: cover`，不再裁成方块）；`figure` 透明底立绘垫一层极浅灰棋盘格，深色立绘不会和卡片糊在一起。点任意缩略图弹出大图预览遮罩（立绘同样垫棋盘格、背景用深色底），点空白处或按 `Esc` 关闭；缩略图按钮、替换、删除各自 `stopPropagation`，互不误触。
 
@@ -113,7 +118,7 @@ WebGAL 是 16:9 横屏游戏，侧边栏是竖的。面板不拉伸画面：游�
 
 - `story`：`patch` 与 `webgal_story` 的 `patch` 同形；`expectedHash` 是打开编辑器时的大纲指纹。
 - `write`：`scene`、`content`，与 `webgal_write_scene` 同义，先落盘再 lint；`expectedHash` 是打开脚本时的指纹。
-- `asset`：`kind`、可选 `name`、`overwrite`；`replace` 给出已有素材路径时按原路径替换；`delete` 给出已有素材路径时删除（不需要附件）；文件来自附件。
+- `asset`：`kind`、可选 `name`、`overwrite`；`replace` 给出已有素材路径时替换它——后缀相同按原路径覆盖，后缀不同则换后缀落盘、删旧文件并改写 `assets_meta.json` / `story.json` / 场景脚本里的引用；`delete` 给出已有素材路径时删除（不需要附件）；文件来自附件（`FileBlock` 与 `ImageBlock` 都是同一种 `type: 'file'` 附件，按 `attachment.name` 取后缀，`.mp3 .ogg .wav .png .jpg .jpeg .webp` 都原样读字节）。
 - `preview`：`action` 为 `start` / `stop` / `restart` / `jump`，可选 `port`；`jump` + `scene` 走编辑器同步 WebSocket（见「从此幕试玩」），`start` + `scene` 钉住开场场景作为兜底，不带则从头开始。
 
 整段 JSON 放在命令的 `rawInput` 里。`dsh-commands` 的 `parseCommand` 只匹配「/名字」和其后的分隔符，其余字节原样交给 handler，不裁剪、不转义；wire 上 `line` 是普通字符串，走 WebSocket，单帧上限是 `ws` 默认的 100 MiB，所以多行、引号、反斜杠、 emoji 和几十万字符的脚本都不需要另外编码（`test/commands.test.js` 有一条 6000 行的往返用例）。命令声明了 `recordInput: false`，脚本正文不会重复进入会话日志；但每次保存都会像其他斜杠命令一样在对话里留下一张命令卡片，这是 DSH 对用户操作的审计记录。Host 返回的结果文本不再透传到面板：成功体现在重读后的列表、胶囊和预览按钮上，只有错误显示在红色横幅里。

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { listAssets, scanAssetDirs } from './asset-scanner.js';
 import { hashText } from './hash.js';
@@ -46,6 +46,8 @@ export function refreshStatus(projectDir, { preview } = {}) {
     sceneHashes,
     sceneLines,
     assets: Object.fromEntries(Object.entries(assets).filter(([, files]) => files.length > 0)),
+    // 每个素材文件的 mtime（ISO）：面板给缩略图 / 音频 URL 附 ?v=<mtime>，替换后浏览器不会继续用旧缓存
+    assetMtimes: Object.fromEntries(Object.entries(assets).flatMap(([dir, files]) => files.map((file) => [`${dir}/${file}`, new Date(statSync(path.join(projectDir, 'game', dir, file)).mtimeMs).toISOString()]))),
     // 资源来源（assets_meta.json 的 source）：占位素材卡片可被拖放替换
     assetSources: Object.fromEntries(listAssets(projectDir).assets.flatMap((a) => (a.meta?.source ? [[`${a.dir}/${a.path}`, a.meta.source]] : []))),
     // assets_meta.json 的描述，面板在条目第二行显示

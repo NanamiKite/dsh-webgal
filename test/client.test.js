@@ -93,6 +93,7 @@ const RUNNING = {
   title: '爱素糖', story: { title: '爱素糖', characters: [{ id: 'soyo', name: '祥子', figure: 'soyo.png' }, { id: 'anon', name: '爱音', figure: 'figure/anon.png' }, { id: 'ghost', name: '幻影', figure: 'missing.png' }], chapters: [{ id: 'ch1', title: '放学后', scene: 'chapter1.txt', branches: [{ label: '去天台', to: 'ch2' }] }, { id: 'ch2', title: '文化祭', scene: '' }] },
   scenes: ['chapter1.txt', 'start.txt'], sceneLines: { 'chapter1.txt': 24, 'start.txt': 0 }, assets: { background: ['sunset_sky.jpg'], figure: ['anon.png', 'soyo.png'], scene: ['chapter1.txt', 'start.txt'] }, assetSources: { 'background/sunset_sky.jpg': 'placeholder' },
   assetDescriptions: { 'background/sunset_sky.jpg': 'OpenGameArt 的黄昏天空' }, assetRefs: { 'background/sunset_sky.jpg': 2 },
+  assetMtimes: { 'background/sunset_sky.jpg': 't1', 'figure/soyo.png': 't2', 'figure/anon.png': 't2' },
   diagnostics: [{ file: 'chapter1.txt', line: 3, severity: 'error', code: 'ASSET_NOT_FOUND', message: 'missing' }], diagnosticsTruncated: 0,
   summary: { files: 2, errors: 1, warnings: 0 }, preview: 'http://127.0.0.1:7904/', previewRuntime: '4.6.7', previewScene: null, previewSync: true, updatedAt: '2026-12-01T00:00:00.000Z',
 };
@@ -147,19 +148,22 @@ test('the overview renders the game frame, diagnostics, chapter rows, orphan sce
   assert.match(html, /sunset_sky\.jpg/);
   assert.match(html, />占位</, 'placeholder assets carry an amber badge');
   assert.match(html, /title="拖到这里替换: background\/sunset_sky\.jpg"/, 'existing assets are drop targets for same-name replacement');
-  assert.match(html, /src="http:\/\/127\.0\.0\.1:7904\/game\/background\/sunset_sky\.jpg"/, 'image assets show a thumbnail served by the preview');
+  assert.match(html, /src="http:\/\/127\.0\.0\.1:7904\/game\/background\/sunset_sky\.jpg\?v=t1"/, 'image assets show a thumbnail served by the preview, versioned by mtime');
   // 资源条目第二行：描述 · 引用次数；没有 meta 的资源在 refs 缺席时不显示任何东西
   assert.match(html, /OpenGameArt 的黄昏天空 · 2 处引用/, 'description and reference count fill the second line');
   // 缩略图：背景 16:9 可点击放大（不与替换 / 删除冲突：各自 stopPropagation），立绘带棋盘格底纹
-  assert.match(html, /<button type="button" title="放大预览 · sunset_sky\.jpg"[^>]*><img[^>]*src="http:\/\/127\.0\.0\.1:7904\/game\/background\/sunset_sky\.jpg"/, 'background thumbnails are enlarge buttons');
+  assert.match(html, /<button type="button" title="放大预览 · sunset_sky\.jpg"[^>]*><img[^>]*src="http:\/\/127\.0\.0\.1:7904\/game\/background\/sunset_sky\.jpg\?v=t1"/, 'background thumbnails are enlarge buttons');
   assert.match(html, /width:64px;height:36px/, 'background thumbnails are 16:9');
-  assert.match(html, /<img src="http:\/\/127\.0\.0\.1:7904\/game\/figure\/soyo\.png" alt="" title="soyo\.png" loading="lazy" style="[^"]*conic-gradient/, 'figure thumbnails sit on a checkerboard');
+  assert.match(html, /<img src="http:\/\/127\.0\.0\.1:7904\/game\/figure\/soyo\.png\?v=t2" alt="" title="soyo\.png" loading="lazy" style="[^"]*conic-gradient/, 'figure thumbnails sit on a checkerboard');
   assert.match(html, /title="放大预览 · soyo\.png"/);
   // 人物行立绘：无论大纲写的是 "soyo.png" 还是 "figure/anon.png"，都走与 figure 资源区相同的 game/figure/<file> 路径；文件不在 figure/ 下就显示路径文本而不是裂图
-  assert.equal((html.match(/src="http:\/\/127\.0\.0\.1:7904\/game\/figure\/soyo\.png"/g) ?? []).length, 2, 'figure zone and character row share one URL');
-  assert.match(html, /src="http:\/\/127\.0\.0\.1:7904\/game\/figure\/anon\.png"/);
+  assert.equal((html.match(/src="http:\/\/127\.0\.0\.1:7904\/game\/figure\/soyo\.png\?v=t2"/g) ?? []).length, 2, 'figure zone and character row share one URL');
+  assert.match(html, /src="http:\/\/127\.0\.0\.1:7904\/game\/figure\/anon\.png\?v=t2"/);
   assert.doesNotMatch(html, /game\/soyo\.png|game\/figure\/figure\//, 'bare and prefixed references never double a path segment');
   assert.match(html, /<code[^>]*>missing\.png</, 'an unknown figure falls back to its path text');
+  // 来源标签：只有占位才显示；上传的普通素材不再标「上传」
+  assert.doesNotMatch(html, />上传</, 'no upload tag on regular assets');
+  assert.doesNotMatch(html, /title="替换"[^>]*accept="/, 'replace inputs carry no accept filter: a .wav placeholder may be replaced by an .mp3/.ogg');
   // 布局：根容器填满宿主 tab body 成 flex 列，顶栏固定，主区自己滚动
   assert.match(html, /display:flex;flex-direction:column;flex:1 1 auto;min-width:0;min-height:0;/, 'root is a flex column filling the host tab body');
   assert.match(html, /flex:1 1 auto;min-width:0;min-height:0;overflow-y:auto;padding:0 12px 12px/, 'main area is the scroll container');
@@ -375,4 +379,11 @@ test('static review guards: theme tokens exist, one grid only in the wide branch
   // 大图预览：Esc 与点空白关闭
   assert.match(src, /if \(e\.key === 'Escape'\) onClose\(\);/);
   assert.match(src, /onClick: onClose, tabIndex: -1/);
+  // 替换：不吃 accept 过滤、FileList 先转数组（受控 input 重置 value 后 live FileList 会被清空）、错误进红色横幅
+  assert.match(src, /const files = Array\.from\(fileList \?\? \[\]\);/, 'FileList is snapshotted before the input is reset');
+  assert.doesNotMatch(src, /ref: inputRef, type: 'file', accept: ACCEPT\[kind\]/, 'replace inputs have no accept attribute');
+  assert.match(src, /\}, \/\^CONFLICT:\/\);\s*\/\*\* 删除素材/, 'import failures are never swallowed: only CONFLICT is handled by the caller');
+  // 缓存穿透：素材 URL 带 ?v=<mtime>；音频 url 变化先停再 load
+  assert.match(src, /const assetUrl = \(baseUrl, rel, version\) =>/, 'asset URLs carry a version');
+  assert.match(src, /if \(!el\.paused\) el\.pause\(\);\s*el\.load\(\);/, 'a replaced clip stops and reloads instead of finishing the old buffer');
 });

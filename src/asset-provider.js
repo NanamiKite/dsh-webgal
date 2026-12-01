@@ -1,7 +1,58 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { listAssets } from './asset-scanner.js';
+import { ASSET_COMMANDS } from './linter-assets.js';
 import { MOODS, encodePng, gradientPixels, guessMood, silhouettePixels, silentWav } from './placeholder.js';
+
+/**
+ * 把工程里对某个素材的引用从 from 改成 to（都是相对 game/ 的 "<dir>/<file>"）：
+ * - game/story.json 的 characters[].figure（裸文件名或 figure/x 都按 figure/x 比对）
+ * - game/scene/*.txt 中以该路径为内容的语句（changeBg / changeFigure / bgm / playEffect / unlockBgm / miniAvatar / unlockCg）
+ * 精确匹配整个 content（去掉 -参数 与空白后），不做子串替换，避免 a.png 误伤 ba.png。返回改动的文件数。
+ */
+export function rewriteAssetReferences(projectDir, from, to) {
+  const changed = [];
+  const storyFile = path.join(projectDir, 'game', 'story.json');
+  if (existsSync(storyFile)) {
+    const story = JSON.parse(readFileSync(storyFile, 'utf8'));
+    let touched = false;
+    for (const c of story.characters ?? []) {
+      if (typeof c.figure !== 'string') continue;
+      if (normalizeSceneRef(c.figure, 'figure') === from) { c.figure = to.replace(/^figure\//, ''); touched = true; }
+    }
+    if (touched) { writeFileSync(storyFile, JSON.stringify(story, null, 2) + '\n'); changed.push('game/story.json'); }
+  }
+  const sceneDir = path.join(projectDir, 'game', 'scene');
+  if (!existsSync(sceneDir)) return changed;
+  for (const scene of readdirSync(sceneDir)) {
+    if (!/\.txt$/i.test(scene)) continue;
+    const full = path.join(sceneDir, scene);
+    const text = readFileSync(full, 'utf8');
+    const next = text.split('\n').map((line) => {
+      const m = /^(\s*)([A-Za-z]+)\s*:\s*([^;\n]*?)(\s+-[^;\n]*)?;(.*)$/.exec(line);
+      if (!m || !ASSET_COMMANDS[m[2]]) return line;
+      if (normalizeSceneRef(m[3], ASSET_COMMANDS[m[2]]) !== from) return line;
+      // 引用写法保持原样：原来带目录前缀（changeFigure:figure/x.png 或 bgm:bgm/x）就写新路径，
+      // 原来是裸文件名（bgm:x.mp3）或只带子目录（changeBg:bg/room.jpg）就只替换文件名部分
+      const written = m[3].trim().replace(/^\.\//, '').replace(/^game\//, '');
+      const dirPrefix = `${ASSET_COMMANDS[m[2]]}/`;
+      const replacement = written.startsWith(dirPrefix) ? to : written.includes('/') ? `${written.slice(0, written.lastIndexOf('/') + 1)}${to.slice(to.lastIndexOf('/') + 1)}` : to.slice(to.lastIndexOf('/') + 1);
+      return `${m[1]}${m[2]}:${replacement}${m[4] ?? ''};${m[5]}`;
+    });
+    if (next.join('\n') !== text) { writeFileSync(full, next.join('\n')); changed.push(`game/scene/${scene}`); }
+  }
+  return changed;
+}
+
+/** 脚本 / 大纲里的资源写法 → "<dir>/<file>"：去掉 ./、game/ 与资源目录前缀（bgm/x 与 x 等价），裸文件名补目录。 */
+function normalizeSceneRef(ref, dir) {
+  const clean = String(ref).trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/^game\//, '');
+  const [head, ...rest] = clean.split('/');
+  const known = ['animation', 'background', 'bgm', 'figure', 'scene', 'tex', 'video', 'vocal'];
+  if (clean.includes('/') && !known.includes(head)) return `${dir}/${clean}`;
+  if (head === dir) return clean;
+  return `${dir}/${clean}`;
+}
 
 /** 资源种类 → 目录与可被 WebGAL 纹理加载接受的扩展名。 */
 export const ASSET_KINDS = {
@@ -121,6 +172,35 @@ export function createAssetService(providers = [placeholderProvider]) {
       return commit(projectDir, {
         kind, dir: kindDef.dir, rel: target, abs: path.join(projectDir, 'game', target), provider: 'upload', description, overwrite,
       }, () => ({ data }));
+    },
+
+    /**
+     * 同名替换的跨后缀版本：新文件后缀与原文件不同（占位 after_school.wav → 用户上传 after_school.mp3）时，
+     * 保持主文件名、换用新后缀落盘，删除旧文件，把 assets_meta.json 的条目搬到新键并把 source 改成 upload。
+     * 返回 { from, to }（相对 game/ 的路径）；由调用方改写 story.json / 场景脚本里的引用。
+     */
+    replaceWithExtension(projectDir, { kind, path: rel, ext, data, description }) {
+      const kindDef = ASSET_KINDS[kind];
+      if (!kindDef) throw new Error(`Unsupported asset kind "${kind}"; expected one of ${Object.keys(ASSET_KINDS).join(', ')}`);
+      const from = String(rel).replace(/\\/g, '/');
+      const lowered = String(ext ?? '').toLowerCase();
+      if (!IMPORT_EXTS[kind].includes(lowered)) throw new Error(`"${ext}" is not a ${kind} format WebGAL can load; expected ${IMPORT_EXTS[kind].join(', ')}`);
+      if (!from.startsWith(`${kindDef.dir}/`) || from.split('/').includes('..')) throw new Error(`Invalid asset path "${rel}": expected a file under game/${kindDef.dir}/.`);
+      const base = from.replace(/\.[^./]*$/, '');
+      const to = `${base}${lowered}`;
+      if (to === from) throw new Error('replaceWithExtension needs a different extension; use importFile with overwrite for a same-extension replacement.');
+      const abs = path.join(projectDir, 'game', to);
+      if (existsSync(abs)) throw new Error(`Cannot replace game/${from}: game/${to} already exists.`);
+      mkdirSync(path.dirname(abs), { recursive: true });
+      const tmp = `${abs}.tmp`;
+      writeFileSync(tmp, data);
+      renameSync(tmp, abs);
+      unlinkSync(path.join(projectDir, 'game', from));
+      const meta = readMeta(projectDir);
+      delete meta[from];
+      meta[to] = { description: description ?? '', source: 'upload' };
+      writeMeta(projectDir, meta);
+      return { from, to };
     },
 
     /** 列出工程现有素材（透传 asset-scanner，便于工具层一次调用）。 */
