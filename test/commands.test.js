@@ -1,7 +1,7 @@
 // /webgal 命令的 handler 直接调用：ctx 用假 workingDirectory + 假 attachments（readFileStream 分块产出）。
 // 验证面板通道与工具共用同一批函数：同样的校验、同样的状态文件刷新、同样的错误文本。
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -121,6 +121,17 @@ test('asset imports the uploaded FileBlock verbatim and reports unsupported form
   const wrongType = await run({ a: 'asset', dir: 'game-project', kind: 'background' }, [file]);
   assert.equal(wrongType.kind, 'error');
   assert.match(wrongType.text, /"\.ogg" is not a background format WebGAL can load/, 'extensions are reported lowercased');
+
+  // 删除（面板卡片上的垃圾桶）：不需要附件；文件与 assets_meta.json 条目一起消失；路径越界或不存在都拒绝
+  const deleted = await run({ a: 'asset', dir: 'game-project', kind: 'bgm', delete: 'bgm/evening_breeze.ogg' });
+  assert.deepEqual(deleted, { kind: 'success', text: 'Deleted game/bgm/evening_breeze.ogg.' });
+  assert.equal(existsSync(path.join(root, 'game/bgm/evening_breeze.ogg')), false);
+  assert.equal(JSON.parse(readFileSync(path.join(root, 'assets_meta.json'), 'utf8'))['bgm/evening_breeze.ogg'], undefined);
+  assert.equal(readStatus(root).assets.bgm.includes('evening_breeze.ogg'), false, 'snapshot refreshed');
+  for (const [kind, target] of [['bgm', 'bgm/missing.ogg'], ['bgm', 'background/room.jpg'], ['bgm', '../package.json']]) {
+    const refused = await run({ a: 'asset', dir: 'game-project', kind, delete: target });
+    assert.equal(refused.kind, 'error', target);
+  }
 
   const noStore = { ...fakeCtx('.'), get: () => undefined };
   const { definition } = build(noStore, t);

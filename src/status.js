@@ -45,6 +45,7 @@ export function refreshStatus(projectDir, { preview } = {}) {
     diagnosticsTruncated: Math.max(0, lint.diagnostics.length - MAX_DIAGNOSTICS),
     summary: lint.summary,
     preview: previewState?.running ? previewState.url : null,
+    previewRuntime: previewState?.running ? previewState.runtime ?? null : null,
     updatedAt: new Date().toISOString(),
   };
   writeFileSync(path.join(projectDir, STATUS_FILE), JSON.stringify(status, null, 2) + '\n');

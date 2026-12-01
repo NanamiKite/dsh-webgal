@@ -81,7 +81,13 @@ export function createCommands({ ctx, config, preview, assets }) {
       const summary = lint.diagnostics.length === 0 ? 'no issues' : `${lint.summary.errors} errors, ${lint.summary.warnings} warnings`;
       return `Wrote game/scene/${sceneFile}: ${summary}.`;
     },
-    async asset({ kind, name, overwrite, replace }, root, attachments) {
+    async asset({ kind, name, overwrite, replace, delete: target }, root, attachments) {
+      if (target) {
+        // 删除素材（面板卡片上的垃圾桶）；不需要附件
+        await assets.remove(root, { kind, path: target });
+        refresh(root);
+        return `Deleted game/${target}.`;
+      }
       const block = attachments.find(a => a.type === 'file');
       if (!block) throw new Error('webgal asset needs one uploaded file attachment.');
       const data = await readAttachment(ctx, block.attachment);
@@ -107,7 +113,7 @@ export function createCommands({ ctx, config, preview, assets }) {
       }
       if (action === 'restart') await preview.stop(root);
       const runtime = resolveRuntimeDir(config.runtimeDir);
-      const state = await preview.start(root, port ?? DEFAULT_PORT, { runtimeDir: runtime?.dir ?? null });
+      const state = await preview.start(root, port ?? DEFAULT_PORT, { runtimeDir: runtime?.dir ?? null, runtimeVersion: runtime?.version ?? null });
       refresh(root);
       return `Preview running at ${state.url} (WebGAL ${runtime ? runtime.version : 'runtime not installed: project files only'}).`;
     },

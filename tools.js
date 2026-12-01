@@ -266,7 +266,7 @@ export function createTools({ ctx, config, preview, assets }) {
         const runtime = resolveRuntimeDir(config.runtimeDir, args.runtime);
         const result = args.action === 'stop' ? await preview.stop(root)
           : args.action === 'status' ? preview.status(root)
-          : await preview.start(root, args.port ?? DEFAULT_PORT, { runtimeDir: runtime?.dir ?? null });
+          : await preview.start(root, args.port ?? DEFAULT_PORT, { runtimeDir: runtime?.dir ?? null, runtimeVersion: runtime?.version ?? null });
         refresh(root);
         return { running: result.running, ...(result.url ? { url: result.url, port: result.port } : {}), ...(runtime ? { runtime: runtime.version } : {}) };
       },
