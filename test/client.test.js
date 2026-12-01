@@ -6,6 +6,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { parseScene } from '../src/parser.js';
+import { buildStoryGraph, edgePath as hostEdgePath, labelPoint as hostLabelPoint, traceLine as hostTraceLine } from '../src/story_graph.js';
 
 const SOURCE = new URL('../client.js', import.meta.url);
 const requireReact = (id) => { if (id === 'react') return React; throw new Error(`unexpected require: ${id}`); };
@@ -189,23 +191,16 @@ test('without a running preview the top bar offers start, thumbnails and audio f
   assert.doesNotMatch(html, /title="刷新 · /, 'refresh tooltip has no timestamp before the first snapshot');
 });
 
-test('asset reference sites jump to the scene line, unused assets get a cleanup popover, and the story graph renders as SVG', () => {
+test('asset reference sites jump to the scene line, unused assets get a cleanup popover, and the story graph renders as an LR route canvas', () => {
+  // 分支图用真实的 Host 推导（与快照同形）：start → chapter1（终幕，唯一出边断链）、chapter2 → chapter1 是回边（大纲分支）、chapter1 → nowhere 断链
+  const statementsOf = (scenes) => Object.entries(scenes).flatMap(([scene, text]) => parseScene(text).map((s) => ({ ...s, scene })));
+  const story = { title: 'T', characters: [], chapters: [{ id: 'ch1', title: '放学后', scene: 'chapter1.txt' }, { id: 'ch2', title: '文化祭', scene: 'chapter2.txt', branches: [{ label: '去天台', to: 'ch1' }] }] };
+  const storyGraph = buildStoryGraph(statementsOf({ 'start.txt': 'changeScene:chapter1.txt;', 'chapter1.txt': 'choose:走:nowhere.txt|留:home;', 'chapter2.txt': 'WebGAL:完;' }), ['start.txt', 'chapter1.txt', 'chapter2.txt'], story);
   const status = {
-    title: 'T', story: { title: 'T', characters: [], chapters: [{ id: 'ch1', title: '放学后', scene: 'chapter1.txt' }, { id: 'ch2', title: '文化祭', scene: 'chapter2.txt', branches: [{ label: '去天台', to: 'ch1' }] }] },
-    scenes: ['chapter1.txt', 'chapter2.txt', 'start.txt'], assets: { background: ['night_sky.jpg'], figure: ['soyo.png', 'anon.png'], bgm: [], vocal: [] },
+    title: 'T', story, scenes: ['chapter1.txt', 'chapter2.txt', 'start.txt'], assets: { background: ['night_sky.jpg'], figure: ['soyo.png', 'anon.png'], bgm: [], vocal: [] },
     assetSources: { 'figure/anon.png': 'placeholder' }, assetMtimes: {},
     assetRefs: { 'background/night_sky.jpg': [{ scene: 'chapter1.txt', line: 4 }], 'figure/soyo.png': [{ scene: 'chapter2.txt', line: 2 }, { scene: 'start.txt', line: 1 }] },
-    storyGraph: {
-      nodes: [
-        { id: 'chapter1.txt', file: 'chapter1.txt', title: '放学后', exists: true, isStart: false, isEnding: true, isOrphan: false, layer: 1, column: 0 },
-        { id: 'chapter2.txt', file: 'chapter2.txt', title: '文化祭', exists: true, isStart: false, isEnding: false, isOrphan: true, layer: 2, column: 0 },
-        { id: 'start.txt', file: 'start.txt', title: 'start', exists: true, isStart: true, isEnding: false, isOrphan: false, layer: 0, column: 0 },
-        { id: 'nowhere.txt', file: 'nowhere.txt', title: 'nowhere', exists: false, isStart: false, isEnding: false, isOrphan: true, layer: 2, column: 1 },
-      ],
-      edges: [{ from: 'start.txt', to: 'chapter1.txt', label: '→', source: 'script', broken: false }, { from: 'chapter2.txt', to: 'chapter1.txt', label: '去天台', source: 'story', broken: false }, { from: 'chapter1.txt', to: 'nowhere.txt', label: '走', source: 'script', broken: true }],
-      start: 'start.txt', layers: [['start.txt'], ['chapter1.txt'], ['chapter2.txt', 'nowhere.txt']], width: 324, height: 220, nodeWidth: 150, nodeHeight: 44, gapX: 24, gapY: 64,
-    },
-    diagnostics: [], summary: { errors: 0, warnings: 0 }, preview: null, updatedAt: null,
+    storyGraph, diagnostics: [], summary: { errors: 0, warnings: 0 }, preview: null, updatedAt: null,
   };
   const html = renderLoaded(status, { 0: { status, path: '.webgal-status.json' } });
   // 1 处引用：主色链接，title 指向 scene : L行；多处引用：按钮 + aria-expanded；0 处：淡灰 未使用
@@ -218,30 +213,114 @@ test('asset reference sites jump to the scene line, unused assets get a cleanup 
   assert.match(open, /role="dialog" aria-label="清理未使用的素材"/, 'the cleanup popover opens from the title bar');
   assert.match(open, /<input type="checkbox" style="[^"]*" checked=""\/><span style="[^"]*">figure<\/span><span style="[^"]*">anon\.png<\/span><span style="[^"]*state-warn-primary[^"]*">占位<\/span>/, 'lists kind + file, checked by default, with the placeholder tag');
   assert.match(open, /删除选中的 1 个文件/, 'confirm names the picked count');
-  // 分支图：默认展开（节点 ≥ 2），viewBox 自适应，节点 / 边 / 断链 / 孤立 / 终幕 / 入口标记齐全
-  assert.match(html, /<svg viewBox="0 0 340 236" width="100%"[^>]*role="img" aria-label="剧情分支图"/, 'the SVG scales to the grid (width + 2×8 padding)');
-  assert.match(html, /marker-end="url\(#webgal-arrow\)"/, 'normal edges carry an arrowhead');
-  assert.match(html, /stroke-dasharray="4 3" marker-end="url\(#webgal-arrow-broken\)"/, 'broken edges are red dashed');
-  assert.match(html, /<title>去天台  \(chapter2\.txt → chapter1\.txt\)<\/title>/, 'edge labels live in a hover <title>, never as permanent text');
-  const node = (file) => { const k = html.indexOf(`aria-label="打开脚本 ${file}"`); return html.slice(k, html.indexOf('</g>', k)); };
-  assert.match(node('start.txt'), /<rect x="8" y="8"[^>]*stroke="var\(--dsw-alias-brand-primary[^"]*\)" stroke-width="1\.5"><\/rect><rect x="9\.5" y="16" width="3" height="28" rx="1\.5"/, 'the entry node has an accent border and a left accent bar');
-  assert.match(node('chapter1.txt'), /终幕/, 'a reachable zero-out-degree node carries the 终幕 badge');
-  assert.match(node('chapter2.txt'), /stroke="var\(--dsw-alias-state-warn-primary[^"]*\)" stroke-width="1\.5" stroke-dasharray="4 3"/, 'an orphan node is amber dashed');
-  assert.match(node('nowhere.txt'), /stroke="var\(--dsw-alias-label-tertiary[^"]*\)" stroke-width="1\.5" stroke-dasharray="4 3"/, 'a missing node is grey dashed');
+  // 画布：固定 280px 的点阵工程画布 + 工具栏（搜索 / 全部·仅异常 / 缩放 / 适应 / 全屏）+ 视口（首帧 1:1 停在 PAD，量到尺寸后再适应）
+  assert.match(html, /<div data-graph="canvas" style="display:flex;flex-direction:column;height:280px;[^"]*border-radius:12px;border:1px solid #E2E8F0;background:#F8FAFC;overflow:hidden">/, 'the canvas is a fixed-height rounded container on the dot grid background');
+  assert.match(html, /<input type="search" placeholder="搜索节点…" aria-label="搜索节点…"/, 'the toolbar starts with the node search box');
+  assert.match(html, /<button type="button" aria-pressed="true" title="全部"[^>]*>全部<\/button><button type="button" aria-pressed="false" title="仅异常"[^>]*>仅异常<\/button>/, 'all / issues-only is a segmented toggle');
+  for (const label of ['缩小', '放大', '适应画布', '全屏展开']) assert.match(html, new RegExp(`title="${label}" aria-label="${label}"`), `toolbar offers ${label}`);
+  assert.match(html, /title="实际大小（100%，聚焦入口）"[^>]*>100%<\/button>/, 'the zoom readout doubles as the actual-size button');
+  assert.match(html, /<div data-graph="viewport" role="group" aria-label="剧情分支图" style="position:relative;[^"]*cursor:grab;touch-action:none;overflow:hidden">/, 'the viewport pans (grab cursor) and owns its touch gestures');
+  assert.match(html, /拖拽平移 · Ctrl \+ 滚轮缩放 · 点节点打开脚本/, 'a hint explains pan / zoom / open');
+  assert.match(html, new RegExp(`<svg width="${storyGraph.width}" height="${storyGraph.height}" viewBox="0 0 ${storyGraph.width} ${storyGraph.height}" style="position:absolute;left:0;top:0;transform-origin:0 0;transform:translate\\(16px, 16px\\) scale\\(1\\)`), 'the SVG is positioned by a transform so pan and zoom never re-layout the cards');
+  // 连线：每种颜色一个箭头 marker；主干板岩蓝 1.75px 微透；回边 chapter2 → chapter1 是绕到图下方的 loop，胶囊显示大纲文案；断链红色虚线
+  assert.match(html, /<marker id="webgal-arrow-0"[^>]*><path d="M0 0L10 5L0 10z" fill="#475569"><\/path><\/marker>/, 'one arrowhead marker per lane colour');
+  assert.match(html, /<filter id="webgal-node-shadow"[^>]*><feDropShadow[^>]*flood-color="#0F172A" flood-opacity="0\.12">/, 'node cards carry a soft drop shadow');
+  const lane = (from, to) => { const k = html.indexOf(`data-from="${from}" data-to="${to}"`); return html.slice(k, html.indexOf('</g>', k)); };
+  const trunk = lane('start.txt', 'chapter1.txt');
+  assert.match(trunk, /stroke="#475569" stroke-width="1\.75" stroke-opacity="0\.75" marker-end="url\(#webgal-arrow-0\)"/, 'the trunk lane is slate, 1.75px, slightly translucent');
+  const loop = lane('chapter2.txt', 'chapter1.txt');
+  assert.match(loop, /<title>去天台  \(chapter2\.txt → chapter1\.txt\)<\/title>/, 'the lane tooltip lists every label on it');
+  assert.match(loop, /d="M[^"]*C[^"]*L[^"]*C[^"]*"/, 'a backward edge is routed in three segments around the cards');
+  assert.match(html, /<rect x="[^"]*" y="[^"]*" width="[\d.]+" height="16" rx="8" ry="8" fill="#FFFFFF" stroke="#E2E8F0"><\/rect><text[^>]*font-size="9\.5" font-weight="500" fill="#475569" text-anchor="middle">去天台<\/text>/, 'choose copy sits in a white capsule on the lane');
+  const broken = lane('chapter1.txt', 'nowhere.txt');
+  assert.match(broken, /stroke="var\(--dsw-alias-state-error-primary[^"]*\)" stroke-width="1\.75"[^>]*stroke-dasharray="4 3" marker-end="url\(#webgal-arrow-1\)"/, 'broken edges are red dashed with their own arrowhead');
+  // 节点卡：固定 172×52、左 3.5px 路线色条、12.5px 加粗标题 + 10.5px 等宽文件名、右上角微标；孤立琥珀虚线、缺失灰虚线
+  const node = (file) => { const k = html.indexOf(`data-node="${file}"`); const next = html.indexOf('data-node="', k + 1); return html.slice(k, next < 0 ? html.indexOf('</svg>', k) : next); };
+  assert.match(node('start.txt'), /data-role="start"[\s\S]*<rect x="16" y="[\d.]+" width="172" height="52" rx="10" ry="10" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1" filter="url\(#webgal-node-shadow\)"><\/rect><rect x="17" y="[\d.]+" width="3\.5" height="32" rx="1\.75" ry="1\.75" fill="#475569"><\/rect><text x="30" y="[\d.]+" font-size="12\.5" font-weight="700" fill="#1E293B"[^>]*>start\.txt<\/text>/, 'the entry has no outline title, so it shows the file name on one line over a slate bar');
+  assert.match(node('start.txt'), /font-size="9" font-weight="600" fill="#475569" text-anchor="middle">▶ 入口<\/text>/, '▶ 入口 badge');
+  assert.match(node('chapter1.txt'), /data-role="ending"[\s\S]*font-weight="700" fill="#1E293B"[^>]*>放学后<\/text><text[^>]*font-size="10\.5" fill="#94A3B8" font-family="[^"]*"[^>]*>chapter1\.txt<\/text>[\s\S]*font-size="9" font-weight="600" fill="#475569" text-anchor="middle">★ 终幕/, 'an outline chapter shows the Chinese title over the mono file name and the ★ 终幕 badge');
+  assert.match(node('chapter2.txt'), /data-role="orphan"[\s\S]*stroke="var\(--dsw-alias-state-warn-primary[^"]*\)" stroke-width="1" stroke-dasharray="4 3"[\s\S]*>⚠ 孤立<\/text>/, 'an orphan node is amber dashed with the ⚠ badge');
+  assert.match(node('nowhere.txt'), /stroke="#94A3B8" stroke-width="1" stroke-dasharray="4 3"[\s\S]*font-weight="700" fill="#94A3B8"[^>]*>nowhere\.txt/, 'a missing node is grey dashed with de-emphasised text');
   assert.match(html, /aria-label="打开脚本 chapter1\.txt"[^>]*style="cursor:pointer/, 'nodes are keyboard-focusable buttons that open the script');
   // 折叠：记忆为关时只留展开按钮
   const collapsed = renderLoaded(status, { 0: { status, path: '.webgal-status.json' }, 13: false });
-  assert.doesNotMatch(collapsed, /<svg viewBox/, 'collapsed: no SVG');
+  assert.doesNotMatch(collapsed, /data-graph="canvas"/, 'collapsed: no canvas');
   assert.match(collapsed, /title="分支图"/, 'collapsed: a toggle brings it back');
-  // 没有大纲 / 没有图：不渲染 SVG 也不给折叠按钮
-  const emptyStatus = { ...status, storyGraph: { nodes: [], edges: [], layers: [], start: null, width: 0, height: 0, nodeWidth: 150, nodeHeight: 44, gapX: 24, gapY: 64 } };
+  // 没有大纲 / 没有图：不渲染画布也不给折叠按钮
+  const emptyStatus = { ...status, storyGraph: { nodes: [], edges: [], lanes: [], layers: [], start: null, width: 0, height: 0, nodeWidth: 172, nodeHeight: 52, gapX: 96, gapY: 20 } };
   const none = renderLoaded(status, { 0: { status: emptyStatus, path: '.webgal-status.json' } });
-  assert.doesNotMatch(none, /<svg viewBox|title="分支图"/);
+  assert.doesNotMatch(none, /data-graph="canvas"|title="分支图"/);
   // 跳转：引用链接 / 图节点都走 openScript(scene, { jumpLine })，编辑器把目标行滚到视口中央
   const src = readFileSync(SOURCE, 'utf8');
   assert.match(src, /const jumpToRef = \(\{ scene, line \}\) => \{ if \(scene\) openScript\(scene, \{ jumpLine: line \?\? null \}\); \};/, 'a reference site opens the scene at that line');
   assert.match(src, /el\.scrollTop = Math\.max\(0, 10 \+ \(line - 1\) \* LINE_HEIGHT - \(el\.clientHeight - LINE_HEIGHT\) \/ 2\);/, 'jumpTo centres the target line in the viewport');
   assert.match(src, /await bridge\.run\(\{ a: 'asset', dir, cleanup: rels \}\)/, 'cleanup goes through the command channel as one batch');
+  // 交互静态守卫：拖拽 4px 阈值后才算拖动并压掉随后的 click；Ctrl + 滚轮用原生非被动监听（React onWheel 是被动的）
+  assert.match(src, /if \(!d\.moved && Math\.hypot\(dx, dy\) < DRAG_THRESHOLD\) return;/, 'a drag starts only past the 4px threshold');
+  assert.match(src, /onClick: \(\) => \{ if \(!suppressRef\.current\) onOpen\(n\.file\); \}/, 'a click that ended a drag does not open the script');
+  assert.match(src, /el\.addEventListener\('wheel', onWheel, \{ passive: false \}\);/, 'Ctrl + wheel zoom needs a non-passive listener to preventDefault');
+  assert.match(src, /if \(!e\.ctrlKey\) return;/, 'plain wheel events are left to the page');
+});
+
+test('story graph view helpers: fit never exceeds 1:1, zoom keeps the pointer fixed, focus lifts to 1:1, visibility traces the whole line', () => {
+  const mod = loadClientSpec().factory(requireReact);
+  const fitted = mod.fitView(888, 156, 1200, 700);
+  assert.deepEqual([fitted.scale, fitted.x, fitted.y], [1, 156, 272], 'a graph smaller than the viewport is shown at 1:1, centred');
+  const shrunk = mod.fitView(888, 156, 376, 240);
+  assert.ok(shrunk.scale > 0.39 && shrunk.scale < 0.41, `a graph wider than the viewport is scaled down to fit (${shrunk.scale})`);
+  assert.ok(Math.abs((376 - 888 * shrunk.scale) / 2 - shrunk.x) < 1e-9 && Math.abs((240 - 156 * shrunk.scale) / 2 - shrunk.y) < 1e-9, 'and centred');
+  const zoomed = mod.zoomView({ scale: 1, x: 10, y: 20 }, 2, 100, 50);
+  assert.deepEqual(zoomed, { scale: 2, x: -80, y: -10 }, 'zooming doubles the scale around the pointer (100,50 stays put)');
+  assert.equal(mod.zoomView({ scale: 2.9, x: 0, y: 0 }, 10, 0, 0).scale, 3, 'zoom is clamped to 3×');
+  assert.equal(mod.zoomView({ scale: 0.25, x: 0, y: 0 }, 0.1, 0, 0).scale, 0.2, 'and to 0.2×');
+  const focused = mod.focusView({ scale: 0.45, x: 0, y: 0 }, 500, 100, 400, 280);
+  assert.deepEqual(focused, { scale: 1, x: -300, y: 40 }, 'focusing a node lifts the scale to at least 1:1 and centres it');
+  assert.deepEqual(mod.focusView({ scale: 2, x: 0, y: 0 }, 500, 100, 400, 280), { scale: 2, x: -800, y: -60 }, 'but never shrinks a zoomed-in view');
+  const graph = {
+    nodes: [
+      { id: 'start.txt', file: 'start.txt', exists: true, isOrphan: false, color: '#475569', parents: [], children: ['a.txt'] },
+      { id: 'a.txt', file: 'a.txt', exists: true, isOrphan: false, color: '#2563EB', parents: ['start.txt'], children: ['end.txt', 'x.txt'] },
+      { id: 'end.txt', file: 'end.txt', exists: true, isOrphan: false, color: '#475569', parents: ['a.txt'], children: [] },
+      { id: 'x.txt', file: 'x.txt', exists: true, isOrphan: false, color: '#0D9488', parents: ['a.txt'], children: [] },
+      { id: 'lost.txt', file: 'lost.txt', exists: true, isOrphan: true, color: '#475569', parents: [], children: ['start.txt'] },
+      { id: 'ghost.txt', file: 'ghost.txt', exists: false, isOrphan: true, color: '#475569', parents: [], children: [] },
+    ],
+    lanes: [
+      { from: 'start.txt', to: 'a.txt', broken: false }, { from: 'a.txt', to: 'end.txt', broken: false }, { from: 'a.txt', to: 'x.txt', broken: false },
+      { from: 'lost.txt', to: 'start.txt', broken: false }, { from: 'x.txt', to: 'ghost.txt', broken: true },
+    ],
+  };
+  const line = mod.traceLine(graph, 'a.txt');
+  assert.deepEqual(line, { ancestors: ['start.txt'], descendants: ['end.txt', 'x.txt'] }, 'traceLine walks parents and children without the node itself');
+  const plain = mod.graphVisibility(graph.nodes, graph.lanes, {});
+  assert.deepEqual([...plain.nodes.values()], [1, 1, 1, 1, 1, 1], 'nothing hovered: every node is fully visible');
+  assert.deepEqual([...plain.lanes.values()], [0.7, 0.7, 0.7, 0.7, 0.7], 'lanes rest slightly translucent');
+  assert.equal(plain.hot.size, 0);
+  const traced = mod.graphVisibility(graph.nodes, graph.lanes, { trace: { nodes: new Set(['start.txt', 'a.txt', 'end.txt', 'x.txt']) } });
+  assert.deepEqual([...traced.nodes.values()], [1, 1, 1, 1, 0.18, 0.18], 'hovering a.txt keeps its whole line and dims everything else to 0.18');
+  assert.deepEqual([...traced.lanes.values()], [1, 1, 1, 0.18, 0.18], 'lanes with both ends on the line go solid, the rest fade');
+  assert.deepEqual([...traced.hot].sort(), [0, 1, 2], 'the solid lanes are marked hot for the thicker stroke');
+  const issues = mod.graphVisibility(graph.nodes, graph.lanes, { issuesOnly: true });
+  assert.deepEqual([...issues.nodes.values()], [0.18, 0.18, 0.18, 0.18, 1, 1], 'issues only: orphan and missing nodes stay, the rest fade');
+  assert.deepEqual([...issues.lanes.values()], [0.18, 0.18, 0.18, 0.18, 0.7], 'and only broken lanes stay visible');
+  // 字宽估算：CJK 按 1em、ASCII 按 0.56em，超宽截断加省略号
+  assert.deepEqual(mod.fitText('放学后的天台', 100, 12.5), { text: '放学后的天台', width: 75 }, 'six CJK characters at 12.5px are 75px wide');
+  assert.equal(mod.fitText('chapter2_soyo', 60, 10.5).text, 'chapter2…', 'ASCII is estimated at 0.56em and truncated with an ellipsis');
+  assert.equal(mod.fitText('', 10, 12).text, '', 'empty text stays empty');
+});
+
+test('the browser copies of traceLine / edgePath / labelPoint match the Host functions on a real graph', () => {
+  const mod = loadClientSpec().factory(requireReact);
+  const statementsOf = (scenes) => Object.entries(scenes).flatMap(([scene, text]) => parseScene(text).map((s) => ({ ...s, scene })));
+  const scenes = { 'start.txt': 'choose:直达:ending.txt|绕路:a.txt;', 'a.txt': 'changeScene:b.txt;', 'b.txt': 'changeScene:ending.txt;\nchangeScene:start.txt;', 'ending.txt': 'WebGAL:完;', 'island.txt': 'changeScene:nowhere.txt;' };
+  const graph = buildStoryGraph(statementsOf(scenes), Object.keys(scenes));
+  for (const n of graph.nodes) assert.deepEqual(mod.traceLine(graph, n.id), hostTraceLine(graph, n.id), `traceLine(${n.id})`);
+  assert.ok(graph.lanes.some((l) => l.kind === 'loop') && graph.lanes.some((l) => l.kind === 'route') && graph.lanes.some((l) => l.kind === 'curve'), 'the fixture exercises all three lane shapes');
+  for (const lane of graph.lanes) {
+    assert.equal(mod.edgePath(lane.points), hostEdgePath(lane.points), `edgePath ${lane.from} → ${lane.to}`);
+    assert.deepEqual(mod.labelPoint(lane.points), hostLabelPoint(lane.points), `labelPoint ${lane.from} → ${lane.to}`);
+  }
+  assert.match(hostEdgePath(graph.lanes.find((l) => l.kind === 'route').points), /^M[\d.,-]+ C[\d.,-]+ [\d.,-]+ [\d.,-]+ L[\d.,-]+ C[\d.,-]+ [\d.,-]+ [\d.,-]+$/, 'a route is two bezier segments joined by a line');
 });
 
 test('character rows open the outline at that entry and the + seeds a new character', () => {
@@ -579,6 +658,9 @@ test('static review guards: theme tokens exist, one grid only in the wide branch
   assert.ok(!/--dsw-alias-color-/.test(src), 'no made-up --dsw-alias-color-* names');
   // 语法着色的六个语义色是设计稿字面值（用户指定、白底对比度已核），不走主题 token；其余 hex 必须在 var() fallback 里
   assert.ok(!/#[0-9a-fA-F]{3,8}\)/.test(src.replace(/var\([^)]*\)/g, '').replace(/tok(Command|Target|Flag|SpeakerA|SpeakerB|SpeakerC|Text|Narration|Struct): '#[0-9A-F]{6}',/g, '').replace(/background: '#F1F5F9'/g, '')), 'every hex outside the syntax palette and the theatre backdrop lives in a var() fallback');
+  // 分支图画布的固定设计值（点阵画布不随主题翻转）只许住在 GRAPH_PALETTE 里，其余代码不得散落这些字面值
+  const outsidePalette = src.replace(/var\([^)]*\)/g, '').replace(/const GRAPH_PALETTE = \{[^\n]*\};/, '').replace(/tok(Command|Target|Flag|SpeakerA|SpeakerB|SpeakerC|Text|Narration|Struct): '#[0-9A-F]{6}',/g, '').replace(/background: '#F1F5F9'/g, '');
+  assert.doesNotMatch(outsidePalette, /#(F8FAFC|CBD5E1|E2E8F0|1E293B|94A3B8|475569|F1F5F9|0F172A|2563EB|0D9488|E11D48|D97706|7C3AED|0284C7)\b/i, 'graph design values live in GRAPH_PALETTE only (route colours come from the Host)');
   // 画布 / 卡片：输入框和次级按钮用卡片底色 + border-l2
   assert.match(src, /field: \{.*background: T\.card/);
   assert.match(src, /textarea: \{.*background: T\.card/);

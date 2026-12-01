@@ -41,8 +41,11 @@ test('refreshStatus writes a snapshot with story, scenes, assets, diagnostics an
   assert.equal(graph.start, 'start.txt');
   assert.deepEqual(graph.nodes.map((n) => [n.id, n.isStart, n.isEnding, n.isOrphan]), [['chapter2.txt', false, false, false], ['orphan.txt', false, false, true], ['start.txt', true, false, false]]);
   assert.deepEqual(graph.edges.map((e) => [e.from, e.to, e.source, e.broken]), [['chapter2.txt', 'start.txt', 'script', false], ['start.txt', 'chapter2.txt', 'script', false], ['start.txt', 'chapter2.txt', 'script', false]], 'script edges only (choose + changeScene from start, changeScene back from chapter2); the fixture outline declares no branches');
-  // 环不会让分层死循环：start 在第 0 层，chapter2 在第 1 层；孤立节点在最后一层
+  // 环不会让分层死循环：start 在第 0 列，chapter2 在第 1 列；孤立节点在最后一列
   assert.deepEqual(graph.layers, [['start.txt'], ['chapter2.txt'], ['orphan.txt']]);
+  // 快照里的图必须带上 story.json：章节标题（这里是 id 兜底）、大纲分支与路线色都来自它，lintScene 自己拿不到大纲
+  assert.equal(graph.nodes.find((n) => n.id === 'start.txt').title, 'ch1', 'the outline chapter title reaches the snapshot graph');
+  assert.deepEqual(graph.lanes.map((l) => [l.kind, l.from, l.to, l.broken]), [['loop', 'chapter2.txt', 'start.txt', false], ['curve', 'start.txt', 'chapter2.txt', false]], 'lanes follow statement order (scene files sorted); the back edge is routed as a loop under the graph');
   // 每个素材的 mtime（ISO），面板附在缩略图 / 音频 URL 后当版本号（scene/ 也算资源目录，一并记录）
   assert.deepEqual(Object.keys(status.assetMtimes).sort(), ['background/bg/room.jpg', 'bgm/summer.mp3', 'figure/hero/figure.json', 'figure/hero/smile.png', 'scene/chapter2.txt', 'scene/orphan.txt', 'scene/start.txt', 'vocal/V3.ogg', 'vocal/rain.wav']);
   assert.match(status.assetMtimes['bgm/summer.mp3'], /^\d{4}-\d{2}-\d{2}T/);

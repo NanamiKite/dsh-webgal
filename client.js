@@ -80,6 +80,10 @@ window.__ModuleLoader__.load({
         refsTitle: (n) => `${n} 处引用，点击跳转`, refsLine: (scene, line) => `${scene} : L${line}`,
         cleanupUnused: (n) => `清理未用 (${n})`, cleanupTitle: '清理未使用的素材', cleanupBody: '以下素材没有被任何剧本引用，删除后可随时重新上传。默认全选，可取消勾选保留。', cleanupConfirm: (n) => `删除选中的 ${n} 个文件`, cleanupNone: '没有未使用的素材',
         graphLabel: '剧情分支图', graphToggle: '分支图', graphOrphan: '孤立：从入口不可达', graphMissing: '缺失：磁盘上没有这个文件', graphEnding: '终幕',
+        graphStartShort: '入口', graphBranchShort: '分支', graphOrphanShort: '孤立',
+        graphSearch: '搜索节点…', graphNoMatch: '无匹配', graphAll: '全部', graphIssues: '仅异常',
+        graphZoomOut: '缩小', graphZoomIn: '放大', graphZoomActual: '实际大小（100%，聚焦入口）', graphZoomFit: '适应画布',
+        graphFullscreen: '全屏展开', graphFullscreenClose: '退出全屏（Esc）', graphHint: '拖拽平移 · Ctrl + 滚轮缩放 · 点节点打开脚本',
         prevLine: '上一行', nextLine: '下一行', playFrom: '从此幕试玩', playFromLineLabel: '从此行试玩', playFromLine: (line) => `从第 ${line} 行开始试玩`, audioTab: '音频', slot: '槽位',
         dragPreview: '拖动调整预览高度 · 双击恢复默认',
         branchLabels: '本文件的 label', branchScenes: '其他场景', noLabels: '还没有 label: 行',
@@ -140,6 +144,10 @@ window.__ModuleLoader__.load({
         refsTitle: (n) => `${n} references — click to jump`, refsLine: (scene, line) => `${scene} : L${line}`,
         cleanupUnused: (n) => `Clean unused (${n})`, cleanupTitle: 'Clean unused assets', cleanupBody: 'These assets are not referenced by any script; you can upload them again any time. All selected by default — untick to keep one.', cleanupConfirm: (n) => `Delete ${n} selected`, cleanupNone: 'No unused assets',
         graphLabel: 'Story branch graph', graphToggle: 'Graph', graphOrphan: 'orphan: unreachable from the entry', graphMissing: 'missing: not on disk', graphEnding: 'end',
+        graphStartShort: 'start', graphBranchShort: 'branch', graphOrphanShort: 'orphan',
+        graphSearch: 'Find a node…', graphNoMatch: 'no match', graphAll: 'All', graphIssues: 'Issues only',
+        graphZoomOut: 'Zoom out', graphZoomIn: 'Zoom in', graphZoomActual: 'Actual size (100%, focus the entry)', graphZoomFit: 'Fit to canvas',
+        graphFullscreen: 'Expand fullscreen', graphFullscreenClose: 'Exit fullscreen (Esc)', graphHint: 'Drag to pan · Ctrl + wheel to zoom · click a node to open it',
         prevLine: 'Previous line', nextLine: 'Next line', playFrom: 'Play from this scene', playFromLineLabel: 'Play from this line', playFromLine: (line) => `Play from line ${line}`, audioTab: 'Audio', slot: 'Slot',
         dragPreview: 'Drag to resize the preview · double-click to reset',
         branchLabels: 'Labels in this file', branchScenes: 'Other scenes', noLabels: 'No label: lines yet',
@@ -461,6 +469,9 @@ window.__ModuleLoader__.load({
       check: icon('M3 8.5l3 3 7-7', small),
       cross: icon('M4.5 4.5l7 7M11.5 4.5l-7 7', small),
       warn: icon('M8 2.5 14.5 13.5h-13zM8 7v3.5M8 12.2v.3', small),
+      minus: icon('M3 8h10'),
+      fit: icon('M2.5 6V3.5a1 1 0 0 1 1-1H6M10 2.5h2.5a1 1 0 0 1 1 1V6M13.5 10v2.5a1 1 0 0 1-1 1H10M6 13.5H3.5a1 1 0 0 1-1-1V10'),
+      expand: icon('M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10'),
     };
 
     const Tag = (text, color) => React.createElement('span', { style: { fontSize: 11, lineHeight: '16px', color, border: `1px solid ${color}`, borderRadius: 999, padding: '0 6px', flex: 'none', fontWeight: 600, whiteSpace: 'nowrap' } }, text);
@@ -1419,61 +1430,312 @@ window.__ModuleLoader__.load({
     /** 状态条的浅灰圆角胶囊（无硬边框）。 */
     const PILL_SOFT = { padding: '1px 8px', borderRadius: 999, background: T.row, color: T.label1, fontSize: 11, lineHeight: '16px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 180 };
 
+// New story-graph block for client.js (LR route canvas). Spliced in by .tools/splice-graph2.mjs.
     /**
-     * 只读剧情分支图（原生 SVG，无图布局库）。图由 Host 的 buildStoryGraph 算好：节点带 layer / column，边带 label / broken。
-     * 自上而下分层：节点 150×44，横间距 24，层间距 64；viewBox 按网格尺寸自适应，width: 100% 居中。
-     * 视觉：圆角矩形卡片（标题 + 小字文件名）；入口左侧主色竖条，终幕极淡「终幕」徽标，孤立节点琥珀虚线边框，缺失节点灰虚线；
-     * 连线是从下边中点到上边中点的三次贝塞尔 + 箭头，断链红色虚线；hover 节点：高亮它及其直接邻居与连线，其余降到 0.25 透明；
-     * 边标签（选项文案）只在 hover 时以 <title> 提示，不常驻避免重叠。点击节点进入对应脚本。
+     * 分支图画布的固定设计值：点阵「工程画布」不随主题翻转（像一张印出来的蓝图——白卡片 + 深灰字），路线色由 Host 下发，
+     * 这里只有中性色。所有 hex 都集中在这一个常量里（静态守卫测试把它排除在「hex 必须在 var() fallback 里」的规则外）。
+     */
+    const GRAPH_PALETTE = { canvas: '#F8FAFC', dot: '#CBD5E1', card: '#FFFFFF', border: '#E2E8F0', title: '#1E293B', sub: '#94A3B8', pill: '#F1F5F9', pillText: '#475569', trunk: '#475569', shadow: '#0F172A', backdrop: 'rgba(15, 23, 42, 0.6)' };
+    const GRAPH_DOTS = { background: `radial-gradient(${GRAPH_PALETTE.dot} 0.8px, transparent 0.9px) 0 0 / 12px 12px ${GRAPH_PALETTE.canvas}` };
+    const GRAPH_HEIGHT = 280;
+    const DRAG_THRESHOLD = 4;
+    const ZOOM_MIN = 0.2;
+    const ZOOM_MAX = 3;
+    const clampZoom = (scale) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, scale));
+
+    /** 适应画布：整体放进视口并居中，但绝不放大超过 1:1（小图就按原尺寸居中）。 */
+    function fitView(width, height, vw, vh, margin = 12) {
+      const scale = clampZoom(Math.min(1, (vw - margin * 2) / width, (vh - margin * 2) / height));
+      return { scale, x: (vw - width * scale) / 2, y: (vh - height * scale) / 2 };
+    }
+    /** 以视口里的某点为中心缩放（该点在缩放前后不动）。 */
+    function zoomView(view, factor, mx, my) {
+      const scale = clampZoom(view.scale * factor);
+      return { scale, x: mx - (mx - view.x) * (scale / view.scale), y: my - (my - view.y) * (scale / view.scale) };
+    }
+    /** 聚焦一个点：居中显示，比例至少 1:1（搜索定位时别停在看不清的缩略图上）。 */
+    function focusView(view, cx, cy, vw, vh) {
+      const scale = Math.max(view.scale, 1);
+      return { scale, x: vw / 2 - cx * scale, y: vh / 2 - cy * scale };
+    }
+
+    /**
+     * 整线溯源：沿 parents 回溯全部祖先、沿 children 下探全部后代（都不含自身），排序后返回。
+     * 与 Host 的 src/story_graph.js 的 traceLine 逐字等价（test 做一致性比对）——浏览器半侧不能 import 宿主 ESM。
+     */
+    function traceLine(graph, id) {
+      const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+      const walk = (field) => {
+        const seen = new Set();
+        const queue = [...(byId.get(id)?.[field] ?? [])];
+        while (queue.length > 0) {
+          const current = queue.shift();
+          if (seen.has(current)) continue;
+          seen.add(current);
+          queue.push(...(byId.get(current)?.[field] ?? []));
+        }
+        seen.delete(id);
+        return [...seen].sort();
+      };
+      return { ancestors: walk('parents'), descendants: walk('children') };
+    }
+
+    /**
+     * 连线的 SVG 路径：两点 = 水平三次贝塞尔（源右中 → 目标左中，控制点在中线两侧）；四点 = 三段，两个控制段仍是水平切线
+     * （在列间空隙里上下过渡），中间一段是横穿走廊的直线。与 src/story_graph.js 的 edgePath 逐字等价（curve = GAP_X / 2）。
+     */
+    function edgePath(points, curve = 48, bend = 40) {
+      const [p0, p1, p2, p3] = points;
+      if (points.length === 2) return `M${p0.x},${p0.y} C${p0.x + curve},${p0.y} ${p1.x - curve},${p1.y} ${p1.x},${p1.y}`;
+      return `M${p0.x},${p0.y} C${p0.x + bend},${p0.y} ${p1.x - bend},${p1.y} ${p1.x},${p1.y} L${p2.x},${p2.y} C${p2.x + bend},${p2.y} ${p3.x - bend},${p3.y} ${p3.x},${p3.y}`;
+    }
+
+    /** 边标签胶囊的位置：两点取贝塞尔中点，四点取中间横段的中点（都在卡片之外的空隙里）。与 Host 同名函数等价。 */
+    function labelPoint(points) {
+      const [p0, p1, p2] = points;
+      return points.length === 2 ? { x: (p0.x + p1.x) / 2, y: (p0.y + p1.y) / 2 } : { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+    }
+
+    /**
+     * 节点 / 连线的可见度。trace = 整条剧情线（hover 节点的祖先 + 自身 + 后代）：线上的节点全亮、两端都在线上的连线实色加粗（hot），
+     * 其余降到 0.18。issuesOnly（「仅异常」）：缺失 / 孤立的节点与断链保持可见，其余降到 0.18。没有 hover 时连线默认微透（0.7）。
+     */
+    function graphVisibility(nodes, lanes, { trace = null, issuesOnly = false } = {}) {
+      const inLine = (id) => !trace || trace.nodes.has(id);
+      const nodeOpacity = (n) => ((trace && !inLine(n.id)) || (issuesOnly && n.exists && !n.isOrphan) ? 0.18 : 1);
+      const hot = (lane) => !!trace && inLine(lane.from) && inLine(lane.to);
+      const laneOpacity = (lane) => ((trace && !hot(lane)) || (issuesOnly && !lane.broken) ? 0.18 : hot(lane) ? 1 : 0.7);
+      return {
+        nodes: new Map(nodes.map((n) => [n.id, nodeOpacity(n)])),
+        lanes: new Map(lanes.map((lane, i) => [i, laneOpacity(lane)])),
+        hot: new Set(lanes.flatMap((lane, i) => (hot(lane) ? [i] : []))),
+      };
+    }
+
+    /** 按字宽估算截断（CJK 全角 1em、其余 0.56em），返回 { text, width }：SVG 里没有 CSS 省略号，宽度要算出来给胶囊 / 徽标留位。 */
+    function fitText(text, maxPx, fontSize) {
+      const wide = /[\u3000-\u303f\uff01-\uff5e\u2014\u2018-\u201d\u2026]|\p{Script=Han}|\p{Script=Hiragana}|\p{Script=Katakana}|\p{Script=Hangul}/u;
+      const widthOf = (s) => [...s].reduce((w, ch) => w + (wide.test(ch) ? 1 : 0.56) * fontSize, 0);
+      let out = String(text ?? '');
+      if (widthOf(out) <= maxPx) return { text: out, width: widthOf(out) };
+      while (out.length > 0 && widthOf(`${out}…`) > maxPx) out = out.slice(0, -1);
+      out = `${out}…`;
+      return { text: out, width: widthOf(out) };
+    }
+
+    /**
+     * 只读剧情分支图：左 → 右的路线轨道画布（原生 SVG，无图布局库）。图由 Host 的 buildStoryGraph 算好：节点带 x / y / 路线色 / 角色，
+     * 连线带控制点（curve 相邻层贝塞尔 / route 跨层绕行 / loop 回边绕到图下方）。
+     * 画布：固定高度（嵌入 280px，全屏 88vh）的点阵工程画布，拖拽平移、Ctrl + 滚轮缩放；首次「适应画布」对齐且不超过 1:1。
+     * 节点固定 172×52：白卡片 + 柔和阴影 + 左侧 3.5px 路线色条，12.5px 加粗标题（超长省略）+ 10.5px 等宽文件名（没有中文标题就单行），
+     * 右上角微标 ▶ 入口 / ⑂ 分支 / ★ 终幕 / ⚠ 孤立（孤立琥珀虚线框、缺失灰虚线框）。连线 1.75px 继承路线色，默认微透；
+     * choose 文案在曲线中段以白底胶囊显示；断链红色虚线。Hover 节点：整条剧情线高亮，其余降到 0.18；点节点进入脚本。
+     * 工具栏：搜索定位（Enter 下一个）、全部 / 仅异常、- / 100% / + / 适应画布、⤢ 全屏展开（Esc 关闭）。
      */
     function StoryGraph({ graph, t, onOpen }) {
-      const [hover, setHover] = useState(null);
+      const [full, setFull] = useState(false);
       if (!graph || graph.nodes.length === 0) return null;
-      const { nodes, edges, width, height, nodeWidth: W, nodeHeight: H, gapX, gapY } = graph;
-      const PAD = 8;
-      const pos = (n) => ({ x: PAD + n.column * (W + gapX), y: PAD + n.layer * (H + gapY) });
-      const byId = Object.fromEntries(nodes.map((n) => [n.id, n]));
-      // hover 的邻居集合：自身 + 直连的上下游节点 + 这些边
-      const focus = hover ? new Set([hover, ...edges.filter((e) => e.from === hover || e.to === hover).flatMap((e) => [e.from, e.to])]) : null;
-      const dimNode = (id) => (focus && !focus.has(id) ? 0.25 : 1);
-      const dimEdge = (e) => (focus ? (e.from === hover || e.to === hover ? 1 : 0.12) : 1);
-      const arrow = React.createElement('defs', { key: 'defs' },
-        React.createElement('marker', { id: 'webgal-arrow', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' },
-          React.createElement('path', { d: 'M0 0L10 5L0 10z', fill: 'currentColor' })),
-        React.createElement('marker', { id: 'webgal-arrow-broken', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' },
-          React.createElement('path', { d: 'M0 0L10 5L0 10z', fill: T.danger })));
-      const paths = edges.map((e, i) => {
-        const a = pos(byId[e.from]);
-        const b = pos(byId[e.to]);
-        const x1 = a.x + W / 2; const y1 = a.y + H;
-        const x2 = b.x + W / 2; const y2 = b.y;
-        const dy = Math.max(24, (y2 - y1) / 2);
-        const d = `M${x1},${y1} C${x1},${y1 + dy} ${x2},${y2 - dy} ${x2},${y2}`;
-        const color = e.broken ? T.danger : 'currentColor';
-        return React.createElement('g', { key: i, style: { color, opacity: dimEdge(e), transition: 'opacity .12s' } },
-          React.createElement('path', { d, fill: 'none', stroke: color, strokeWidth: 1.5, strokeDasharray: e.broken ? '4 3' : undefined, markerEnd: `url(#${e.broken ? 'webgal-arrow-broken' : 'webgal-arrow'})` }),
-          React.createElement('title', null, `${e.label}  (${e.from} → ${e.to})`));
-      });
-      const rects = nodes.map((n) => {
-        const { x, y } = pos(n);
-        const stroke = !n.exists ? T.label3 : n.isOrphan ? T.warn : n.isStart ? T.accent : T.border;
-        const dash = !n.exists || n.isOrphan ? '4 3' : undefined;
-        return React.createElement('g', { key: n.id, role: 'button', tabIndex: 0, 'aria-label': t.openScene(n.file),
-          onClick: () => onOpen(n.file), onKeyDown: (ev) => { if (ev.key === 'Enter') onOpen(n.file); },
-          onMouseEnter: () => setHover(n.id), onMouseLeave: () => setHover(null), style: { cursor: 'pointer', opacity: dimNode(n.id), transition: 'opacity .12s' } },
-          React.createElement('title', null, `${n.title} · ${n.file}${n.isOrphan ? ` · ${t.graphOrphan}` : ''}${!n.exists ? ` · ${t.graphMissing}` : ''}`),
-          React.createElement('rect', { x, y, width: W, height: H, rx: 8, ry: 8, fill: T.card, stroke, strokeWidth: 1.5, strokeDasharray: dash }),
-          n.isStart && React.createElement('rect', { x: x + 1.5, y: y + 8, width: 3, height: H - 16, rx: 1.5, fill: T.accent }),
-          React.createElement('text', { x: x + 10, y: y + 18, fontSize: 11, fontWeight: 600, fill: n.exists ? T.label1 : T.label3, style: { pointerEvents: 'none' } }, truncate(n.title, 14)),
-          React.createElement('text', { x: x + 10, y: y + 33, fontSize: 9.5, fill: T.label3, fontFamily: MONO, style: { pointerEvents: 'none' } }, n.file),
-          n.isEnding && React.createElement('g', null,
-            React.createElement('rect', { x: x + W - 32, y: y + 5, width: 26, height: 13, rx: 6.5, fill: T.row }),
-            React.createElement('text', { x: x + W - 19, y: y + 14.5, fontSize: 8.5, fill: T.label2, textAnchor: 'middle', style: { pointerEvents: 'none' } }, t.graphEnding)));
-      });
-      return React.createElement('svg', { viewBox: `0 0 ${width + PAD * 2} ${height + PAD * 2}`, width: '100%', style: { display: 'block', margin: '0 auto', color: T.label3, userSelect: 'none' }, role: 'img', 'aria-label': t.graphLabel },
-        arrow, ...paths, ...rects);
+      const open = (file) => { setFull(false); onOpen(file); };
+      return React.createElement(React.Fragment, null,
+        React.createElement(StoryGraphCanvas, { graph, t, onOpen: open, onFullscreen: () => setFull(true) }),
+        full && React.createElement(GraphOverlay, { t, onClose: () => setFull(false) },
+          React.createElement(StoryGraphCanvas, { graph, t, onOpen: open, onClose: () => setFull(false), height: '100%' })));
     }
-    const truncate = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+
+    /** 全屏画布弹层：覆盖视口的遮罩 + 92vw × 88vh 的画布，Esc 或点遮罩关闭。 */
+    function GraphOverlay({ t, onClose, children }) {
+      useEffect(() => {
+        if (typeof document === 'undefined') return;
+        const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+        document.addEventListener('keydown', onKey);
+        return () => document.removeEventListener('keydown', onKey);
+      }, [onClose]);
+      return React.createElement('div', { role: 'dialog', 'aria-modal': true, 'aria-label': t.graphFullscreen, onClick: onClose, tabIndex: -1,
+        style: { position: 'fixed', inset: 0, zIndex: 50, display: 'flex', alignItems: 'center', justifyContent: 'center', background: GRAPH_PALETTE.backdrop } },
+        React.createElement('div', { onClick: (e) => e.stopPropagation(), style: { width: '92vw', height: '88vh', display: 'flex', flexDirection: 'column', borderRadius: 14, overflow: 'hidden', boxShadow: '0 24px 64px rgba(15, 23, 42, 0.35)' } }, children));
+    }
+
+    function StoryGraphCanvas({ graph, t, onOpen, onFullscreen, onClose, height = GRAPH_HEIGHT }) {
+      const { nodes, width: W, height: H, nodeWidth: NW, nodeHeight: NH } = graph;
+      const lanes = graph.lanes ?? [];
+      const pad = graph.pad ?? 16;
+      const [view, setView] = useState({ scale: 1, x: pad, y: pad });
+      const [size, setSize] = useState({ w: 0, h: 0 });
+      const [hover, setHover] = useState(null);
+      const [query, setQuery] = useState('');
+      const [matchIndex, setMatchIndex] = useState(0);
+      const [issuesOnly, setIssuesOnly] = useState(false);
+      const [dragging, setDragging] = useState(false);
+      const viewportRef = useRef(null);
+      const viewRef = useRef(view);
+      viewRef.current = view;
+      const dragRef = useRef(null);
+      const suppressRef = useRef(false);
+      const fittedRef = useRef(null);
+      // 量视口（ResizeObserver）：首次拿到尺寸、或图的几何变了才重新「适应画布」；用户漫游中不因为快照刷新被拉回
+      useEffect(() => {
+        const el = viewportRef.current;
+        if (!el || typeof ResizeObserver === 'undefined') return;
+        const measure = () => { const rect = el.getBoundingClientRect(); setSize({ w: rect.width, h: rect.height }); };
+        measure();
+        const observer = new ResizeObserver(measure);
+        observer.observe(el);
+        return () => observer.disconnect();
+      }, []);
+      const layoutKey = `${nodes.length}/${lanes.length}/${W}x${H}`;
+      useEffect(() => {
+        if (size.w <= 0 || size.h <= 0 || fittedRef.current === layoutKey) return;
+        fittedRef.current = layoutKey;
+        setView(fitView(W, H, size.w, size.h));
+      }, [size.w, size.h, layoutKey, W, H]);
+      // Ctrl + 滚轮缩放（触控板双指捏合也走 ctrlKey）：React 的 onWheel 是被动监听、preventDefault 无效，必须原生非被动挂；普通滚轮不拦
+      useEffect(() => {
+        const el = viewportRef.current;
+        if (!el) return;
+        const onWheel = (e) => {
+          if (!e.ctrlKey) return;
+          e.preventDefault();
+          const rect = el.getBoundingClientRect();
+          setView((v) => zoomView(v, Math.exp(-e.deltaY * 0.0025), e.clientX - rect.left, e.clientY - rect.top));
+        };
+        el.addEventListener('wheel', onWheel, { passive: false });
+        return () => el.removeEventListener('wheel', onWheel);
+      }, []);
+      const onPointerDown = (e) => {
+        if (e.button !== 0) return;
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+        dragRef.current = { x: e.clientX, y: e.clientY, ox: viewRef.current.x, oy: viewRef.current.y, moved: false };
+      };
+      const onPointerMove = (e) => {
+        const d = dragRef.current;
+        if (!d) return;
+        const dx = e.clientX - d.x;
+        const dy = e.clientY - d.y;
+        // 4px 阈值：没超过就还是点击，不进入拖拽态
+        if (!d.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
+        if (!d.moved) { d.moved = true; setDragging(true); }
+        suppressRef.current = true;
+        setView((v) => ({ ...v, x: d.ox + dx, y: d.oy + dy }));
+      };
+      const onPointerUp = (e) => {
+        if (!dragRef.current) return;
+        dragRef.current = null;
+        setDragging(false);
+        e.currentTarget.releasePointerCapture?.(e.pointerId);
+        // click 在 pointerup 之后同步派发：晚一拍再解除，拖过的那一下不会打开脚本
+        setTimeout(() => { suppressRef.current = false; }, 0);
+      };
+      const trace = useMemo(() => {
+        if (!hover) return null;
+        const line = traceLine(graph, hover);
+        return { nodes: new Set([...line.ancestors, hover, ...line.descendants]) };
+      }, [graph, hover]);
+      const vis = graphVisibility(nodes, lanes, { trace, issuesOnly });
+      const findMatches = (value) => { const q = value.trim().toLowerCase(); return q ? nodes.filter((n) => n.file.toLowerCase().includes(q) || String(n.title).toLowerCase().includes(q)) : []; };
+      const matches = findMatches(query);
+      const matched = new Set(matches.map((n) => n.id));
+      const centreOf = (n) => ({ x: n.x + NW / 2, y: n.y + NH / 2 });
+      const focusNode = (n) => { if (n && size.w > 0) { const c = centreOf(n); setView((v) => focusView(v, c.x, c.y, size.w, size.h)); } };
+      const focusMatch = (step) => {
+        if (matches.length === 0) return;
+        const next = (matchIndex + step + matches.length) % matches.length;
+        setMatchIndex(next);
+        focusNode(matches[next]);
+      };
+      const onQuery = (value) => { setQuery(value); setMatchIndex(0); focusNode(findMatches(value)[0]); };
+      const zoomBy = (factor) => setView((v) => zoomView(v, factor, size.w / 2, size.h / 2));
+      const fit = () => setView(fitView(W, H, size.w, size.h));
+      // 「100%」：实际大小并聚焦入口（没有入口就聚焦第一个节点），从起点开始漫游
+      const actual = () => {
+        const entry = nodes.find((n) => n.id === graph.start) ?? nodes[0];
+        if (!entry || size.w <= 0) { setView({ scale: 1, x: (size.w - W) / 2, y: (size.h - H) / 2 }); return; }
+        const c = centreOf(entry);
+        setView({ scale: 1, x: size.w / 2 - c.x, y: size.h / 2 - c.y });
+      };
+      // 工具栏：搜索定位 + 匹配计数 | 全部 / 仅异常 | − 实际大小 + 适应画布 ⤢
+      const tool = { height: 24, minWidth: 24, padding: '0 5px', borderRadius: 6, border: 'none', background: 'transparent', color: GRAPH_PALETTE.pillText, font: 'inherit', fontSize: 11, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none', whiteSpace: 'nowrap' };
+      const segmented = (active, label, onClick) => React.createElement('button', { type: 'button', 'aria-pressed': active, title: label, onClick,
+        style: { ...tool, borderRadius: 5, fontWeight: active ? 600 : 400, color: active ? GRAPH_PALETTE.title : GRAPH_PALETTE.pillText, background: active ? GRAPH_PALETTE.border : 'transparent' } }, label);
+      const iconStyle = { color: GRAPH_PALETTE.pillText, height: 24, width: 24 };
+      const toolbar = React.createElement('div', { 'data-graph': 'toolbar', style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4, padding: '6px 8px', borderBottom: `1px solid ${GRAPH_PALETTE.border}`, background: GRAPH_PALETTE.card } },
+        React.createElement('input', { type: 'search', value: query, placeholder: t.graphSearch, 'aria-label': t.graphSearch, onChange: (e) => onQuery(e.target.value),
+          onKeyDown: (e) => { if (e.key === 'Enter') { e.preventDefault(); focusMatch(e.shiftKey ? -1 : 1); } if (e.key === 'Escape') onQuery(''); },
+          style: { flex: '1 1 100px', minWidth: 72, width: 100, height: 24, boxSizing: 'border-box', padding: '0 8px', borderRadius: 6, border: `1px solid ${GRAPH_PALETTE.border}`, background: GRAPH_PALETTE.canvas, color: GRAPH_PALETTE.title, font: 'inherit', fontSize: 11, outline: 'none' } }),
+        query.trim() && React.createElement('span', { style: { fontSize: 10, color: GRAPH_PALETTE.sub, minWidth: 28, textAlign: 'center', flex: 'none' } }, matches.length ? `${matchIndex + 1}/${matches.length}` : t.graphNoMatch),
+        React.createElement('span', { style: { display: 'inline-flex', border: `1px solid ${GRAPH_PALETTE.border}`, borderRadius: 7, overflow: 'hidden', flex: 'none' } },
+          segmented(!issuesOnly, t.graphAll, () => setIssuesOnly(false)), segmented(issuesOnly, t.graphIssues, () => setIssuesOnly(true))),
+        React.createElement('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 2, marginLeft: 'auto', flex: 'none' } },
+          React.createElement(IconButton, { label: t.graphZoomOut, style: iconStyle, onClick: () => zoomBy(1 / 1.25) }, ICONS.minus),
+          React.createElement('button', { type: 'button', title: t.graphZoomActual, onClick: actual, style: { ...tool, minWidth: 40 } }, `${Math.round(view.scale * 100)}%`),
+          React.createElement(IconButton, { label: t.graphZoomIn, style: iconStyle, onClick: () => zoomBy(1.25) }, ICONS.plus),
+          React.createElement(IconButton, { label: t.graphZoomFit, style: iconStyle, onClick: fit }, ICONS.fit),
+          onFullscreen && React.createElement(IconButton, { label: t.graphFullscreen, style: iconStyle, onClick: onFullscreen }, ICONS.expand),
+          onClose && React.createElement(IconButton, { label: t.graphFullscreenClose, style: iconStyle, onClick: onClose }, ICONS.close)));
+      // SVG：每种路线色一个箭头 marker；节点卡片的柔和一个 feDropShadow
+      const colourOf = (lane) => (lane.broken ? T.danger : lane.color ?? GRAPH_PALETTE.trunk);
+      const colours = [...new Set(lanes.map(colourOf))];
+      const defs = React.createElement('defs', { key: 'defs' },
+        React.createElement('filter', { id: 'webgal-node-shadow', x: '-10%', y: '-20%', width: '120%', height: '150%' },
+          React.createElement('feDropShadow', { dx: 0, dy: 1, stdDeviation: 1, floodColor: GRAPH_PALETTE.shadow, floodOpacity: 0.12 })),
+        colours.map((color, i) => React.createElement('marker', { key: color, id: `webgal-arrow-${i}`, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' },
+          React.createElement('path', { d: 'M0 0L10 5L0 10z', fill: color }))));
+      const lanePaths = lanes.map((lane, i) => {
+        const color = colourOf(lane);
+        const hot = vis.hot.has(i);
+        return React.createElement('g', { key: `lane-${i}`, 'data-from': lane.from, 'data-to': lane.to, style: { opacity: vis.lanes.get(i), transition: 'opacity .12s' } },
+          React.createElement('path', { d: edgePath(lane.points), fill: 'none', stroke: color, strokeWidth: hot ? 2.25 : 1.75, strokeOpacity: hot ? 1 : 0.75, strokeDasharray: lane.broken ? '4 3' : undefined, markerEnd: `url(#webgal-arrow-${colours.indexOf(color)})`, style: { pointerEvents: 'none' } }),
+          React.createElement('title', null, `${lane.labels.join(' / ') || '→'}  (${lane.from} → ${lane.to})`));
+      });
+      // 标签胶囊：常驻的画在连线上、节点下——曲线上的按列间距截断（整段落在空隙里，不会被卡片盖住），
+      // 绕行 / 回边的横段本来就在卡片外，给足宽度；hover 高亮时在线上再叠一枚完整文案（最上层）
+      const capsule = (key, at, text, ink, opacity) => React.createElement('g', { key, style: { opacity, pointerEvents: 'none' } },
+        React.createElement('rect', { x: at.x - text.width / 2 - 6, y: at.y - 8, width: text.width + 12, height: 16, rx: 8, ry: 8, fill: GRAPH_PALETTE.card, stroke: GRAPH_PALETTE.border }),
+        React.createElement('text', { x: at.x, y: at.y + 3.5, fontSize: 9.5, fontWeight: 500, fill: ink, textAnchor: 'middle' }, text.text));
+      const labelled = lanes.flatMap((lane, i) => (lane.labels.length === 0 ? [] : [{ at: labelPoint(lane.points), label: lane.labels[0], ink: colourOf(lane), hot: vis.hot.has(i), opacity: vis.lanes.get(i), roomy: lane.points.length === 4 }]));
+      const capsules = labelled.map((c, i) => capsule(`label-${i}`, c.at, fitText(c.label, c.roomy ? 200 : (graph.gapX ?? 96) - 12, 9.5), c.ink, c.opacity < 0.5 ? c.opacity : 0.9));
+      const hotLabels = labelled.filter((c) => c.hot).map((c, i) => capsule(`hot-label-${i}`, c.at, fitText(c.label, 260, 9.5), c.ink, 1));
+      const BADGE_W = 40;
+      const cards = nodes.map((n) => {
+        const colour = n.color ?? GRAPH_PALETTE.trunk;
+        const badges = [
+          ...(n.isOrphan ? [['⚠', t.graphOrphanShort, T.warn]] : []),
+          ...(n.isBranch ? [['⑂', t.graphBranchShort, colour]] : []),
+          ...(n.isStart ? [['▶', t.graphStartShort, colour]] : []),
+          ...(n.isEnding ? [['★', t.graphEnding, GRAPH_PALETTE.pillText]] : []),
+        ].slice(0, 2);
+        const badgeWidth = badges.length * BADGE_W + (badges.length - 1) * 4;
+        // 有中文标题才两行（标题 + 等宽文件名）；入口 / 终幕这类只有文件名的节点单行显示文件名，免得重复
+        const titled = n.title !== n.file.replace(/\.txt$/i, '');
+        const title = fitText(titled ? n.title : n.file, NW - 14 - 10 - badgeWidth - 6, 12.5);
+        const sub = titled ? fitText(n.file, NW - 24, 10.5) : null;
+        const active = matched.has(n.id) || hover === n.id;
+        const stroke = matched.has(n.id) ? T.accent : hover === n.id ? colour : !n.exists ? GRAPH_PALETTE.sub : n.isOrphan ? T.warn : GRAPH_PALETTE.border;
+        return React.createElement('g', { key: n.id, role: 'button', tabIndex: 0, 'aria-label': t.openScene(n.file), 'data-node': n.file, 'data-role': n.role ?? '',
+          onClick: () => { if (!suppressRef.current) onOpen(n.file); },
+          onKeyDown: (ev) => { if (ev.key === 'Enter') onOpen(n.file); },
+          onMouseEnter: () => setHover(n.id), onMouseLeave: () => setHover(null),
+          style: { cursor: 'pointer', opacity: vis.nodes.get(n.id), transition: 'opacity .12s' } },
+          React.createElement('title', null, `${n.title} · ${n.file}${n.isOrphan ? ` · ${t.graphOrphan}` : ''}${!n.exists ? ` · ${t.graphMissing}` : ''}`),
+          React.createElement('rect', { x: n.x, y: n.y, width: NW, height: NH, rx: 10, ry: 10, fill: GRAPH_PALETTE.card, stroke, strokeWidth: active ? 1.5 : 1, strokeDasharray: !n.exists || n.isOrphan ? '4 3' : undefined, filter: 'url(#webgal-node-shadow)' }),
+          React.createElement('rect', { x: n.x + 1, y: n.y + 10, width: 3.5, height: NH - 20, rx: 1.75, ry: 1.75, fill: colour }),
+          React.createElement('text', { x: n.x + 14, y: n.y + (titled ? 21 : 31), fontSize: 12.5, fontWeight: 700, fill: n.exists ? GRAPH_PALETTE.title : GRAPH_PALETTE.sub, style: { pointerEvents: 'none' } }, title.text),
+          sub && React.createElement('text', { x: n.x + 14, y: n.y + 38, fontSize: 10.5, fill: GRAPH_PALETTE.sub, fontFamily: MONO, style: { pointerEvents: 'none' } }, sub.text),
+          badges.map(([glyph, label, ink], i) => {
+            const bx = n.x + NW - 8 - badgeWidth + i * (BADGE_W + 4);
+            return React.createElement('g', { key: label, style: { pointerEvents: 'none' } },
+              React.createElement('rect', { x: bx, y: n.y + 5, width: BADGE_W, height: 13, rx: 6.5, ry: 6.5, fill: GRAPH_PALETTE.pill }),
+              React.createElement('text', { x: bx + BADGE_W / 2, y: n.y + 15, fontSize: 9, fontWeight: 600, fill: ink, textAnchor: 'middle' }, `${glyph} ${label}`));
+          }));
+      });
+      return React.createElement('div', { 'data-graph': 'canvas', style: { display: 'flex', flexDirection: 'column', height, minHeight: 0, margin: '0 0 8px', borderRadius: 12, border: `1px solid ${GRAPH_PALETTE.border}`, background: GRAPH_PALETTE.canvas, overflow: 'hidden' } },
+        toolbar,
+        React.createElement('div', { ref: viewportRef, 'data-graph': 'viewport', role: 'group', 'aria-label': t.graphLabel,
+          onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp,
+          style: { position: 'relative', flex: '1 1 auto', minHeight: 0, ...GRAPH_DOTS, cursor: dragging ? 'grabbing' : 'grab', touchAction: 'none', overflow: 'hidden' } },
+          React.createElement('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, style: { position: 'absolute', left: 0, top: 0, transformOrigin: '0 0', transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`, userSelect: 'none', display: 'block' } },
+            defs, ...lanePaths, ...capsules, ...cards, ...hotLabels),
+          React.createElement('span', { style: { position: 'absolute', left: 8, bottom: 6, fontSize: 10, color: GRAPH_PALETTE.sub, pointerEvents: 'none', whiteSpace: 'nowrap' } }, onClose ? t.graphFullscreenClose : t.graphHint)));
+    }
 
     /** 「清理未用」确认浮层：列出未引用的文件（分类 + 是否占位），默认全选可取消；确认后批量删除。点外面 / Esc 关闭。 */
     function CleanupPopover({ items, t, busy, onConfirm, onClose }) {
@@ -1859,6 +2121,15 @@ window.__ModuleLoader__.load({
       tokenizeLine,
       lineKind,
       speakerColor,
+      // 分支图：traceLine / edgePath / labelPoint 与 src/story_graph.js 做一致性比对；视口计算与可见度是纯函数直接单测
+      traceLine,
+      edgePath,
+      labelPoint,
+      graphVisibility,
+      fitView,
+      zoomView,
+      focusView,
+      fitText,
       apply(ctx) {
         // 在 apply 时把要用的服务都取出来绑好，之后的回调不再碰 ctx：
         // Cordis 上下文一旦失活，ctx.xxx 会抛 "cannot get required service in inactive context"，

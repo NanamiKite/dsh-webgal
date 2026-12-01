@@ -5,6 +5,7 @@ import { hashText } from './hash.js';
 import { lintScene } from './linter.js';
 import { readGameName } from './project.js';
 import { readStory } from './story.js';
+import { buildStoryGraph } from './story_graph.js';
 
 /** 面板读取的状态快照，放在工程根目录；每次工具或 /webgal 命令执行后刷新。 */
 export const STATUS_FILE = '.webgal-status.json';
@@ -55,8 +56,9 @@ export function refreshStatus(projectDir, { preview } = {}) {
     // 每个资源被哪些语句引用：{ "<dir>/<file>": [{ scene, line }] }（与 linter 同一套 ASSET_COMMANDS 规则）：
     // 面板显示「n 处引用 / 未使用」，点击跳到对应场景行，清理未用素材时按长度为 0 判定
     assetRefs: lint.assetRefs,
-    // 只读剧情分支图（节点 / 边 / 分层坐标 / 断链），Host 算好下发，浏览器半侧不重复实现
-    storyGraph: lint.storyGraph,
+    // 只读剧情分支图（节点 / 边 / 分层坐标 / 路线色 / 连线控制点 / 断链），Host 算好下发，浏览器半侧不重复实现；
+    // 必须带上 story.json：章节的中文标题与大纲声明的分支只在快照这一层拿得到
+    storyGraph: buildStoryGraph(lint.statements, lint.sceneFiles, story),
     diagnostics: lint.diagnostics.slice(0, MAX_DIAGNOSTICS),
     diagnosticsTruncated: Math.max(0, lint.diagnostics.length - MAX_DIAGNOSTICS),
     summary: lint.summary,
