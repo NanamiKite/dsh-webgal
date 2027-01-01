@@ -45,7 +45,8 @@ test('client.js registers under the bundle id and exports the required services'
   const spec = loadClientSpec();
   assert.equal(spec.id, '@local/dsh-webgal');
   const mod = spec.factory(requireReact);
-  assert.deepEqual(mod.inject, ['slots', 'locale', 'sidebarRightTabs', 'sidebarRight', 'remote', 'remote.workspaceFiles', 'remote.commands', 'fileUpload']);
+  // 关联服务键按 Cordis 的 ":" 写法（DSH 0.4.0-alpha.1 起）；旧的 "." 键名只是静默兼容，不再声明
+  assert.deepEqual(mod.inject, ['slots', 'locale', 'sidebarRightTabs', 'sidebarRight', 'remote', 'remote:workspaceFiles', 'remote:commands', 'fileUpload']);
   assert.equal(typeof mod.apply, 'function');
 });
 
@@ -700,7 +701,50 @@ function renderLoaded(status, overrides) {
   }));
 }
 
-test('subscribeChanges stops the follower through a bound dispose and survives a late or failing stream', async () => {
+test('workspaceJoin and locate build the WorkspaceLocation the workspaceFiles RPCs expect', () => {
+  const mod = loadClientSpec().factory(requireReact);
+  // POSIX 根：相对路径用 "/" 接上去；"." / 空 / "./" 都归约到根本身
+  assert.equal(mod.workspaceJoin('/home/me/proj', 'examples/demo/.webgal-status.json'), '/home/me/proj/examples/demo/.webgal-status.json');
+  assert.equal(mod.workspaceJoin('/home/me/proj/', '.'), '/home/me/proj');
+  assert.equal(mod.workspaceJoin('/home/me/proj', ''), '/home/me/proj');
+  assert.equal(mod.workspaceJoin('/home/me/proj', './game/scene/start.txt'), '/home/me/proj/game/scene/start.txt');
+  // Windows 根写法用反斜杠时，根与相对段之间也用反斜杠；rel 内部的斜杠不改写（与宿主 resolveWorkspacePath 一致，Windows 接受混用）
+  assert.equal(mod.workspaceJoin('D:\\ws\\proj', 'game/scene/start.txt'), 'D:\\ws\\proj\\game/scene/start.txt');
+  // 盘符/UNC 绝对路径原样返回
+  assert.equal(mod.workspaceJoin('D:\\ws\\proj', 'D:\\elsewhere\\x.txt'), 'D:\\elsewhere\\x.txt');
+  assert.equal(mod.workspaceJoin('/ws', '\\\\server\\share\\x.txt'), '\\\\server\\share\\x.txt');
+  assert.equal(mod.workspaceJoin('/ws', '/abs/x.txt'), '/abs/x.txt');
+  // locate：hostId 省略即本机——键都不带；给了就带上（远程执行主机）
+  assert.deepEqual(mod.locate('/ws', '.', undefined), { path: '/ws' });
+  assert.deepEqual(mod.locate('D:\\ws', 'proj/.webgal-status.json'), { path: 'D:\\ws\\proj/.webgal-status.json' });
+  assert.deepEqual(mod.locate('/ws', 'a.txt', 'dev-01'), { hostId: 'dev-01', path: '/ws/a.txt' });
+});
+
+test('loadStatus searches the session root with a WorkspaceLocation and reads the hit by absolute path', async () => {
+  const mod = loadClientSpec().factory(requireReact);
+  const calls = [];
+  const page = (text, eof) => ({ ok: true, value: { text, lines: eof ? 1 : 2, eof, offset: 1, absolutePath: 'x', version: 'v' } });
+  const files = {
+    search: async (...args) => { calls.push(['search', ...args]); return { ok: true, value: { matches: [{ path: 'examples/deep/nested/.webgal-status.json' }, { path: 'assets/generated/demo/.webgal-status.json' }, { path: 'examples/demo/.webgal-status.json' }] } }; },
+    read: async (...args) => { calls.push(['read', ...args]); return page(JSON.stringify({ title: 'Demo', projectDir: 'D:\\ws\\examples\\demo' }), true); },
+  };
+  // 三个 RPC 都是 (sessionId, location, …)：search 的 location 是工作区根本身，请求在第 3 位；命中按路径最短取
+  const found = await mod.loadStatus(files, 's', 'D:\\ws', undefined);
+  assert.equal(found.path, 'examples/demo/.webgal-status.json', 'the shortest hit wins');
+  assert.equal(found.status.title, 'Demo');
+  assert.deepEqual(calls[0].slice(0, 3), ['search', 's', { path: 'D:\\ws' }]);
+  assert.deepEqual(calls[0][3], { query: '.webgal-status.json', excludedPaths: [], includeHidden: true, respectGitignore: false }, 'the search request moved to the 3rd business argument');
+  assert.deepEqual(calls[1].slice(0, 3), ['read', 's', { path: 'D:\\ws\\examples/demo/.webgal-status.json' }], 'read addresses the hit by absolute path');
+  assert.ok(calls[1][3].limit > 0, 'read still pages by lines');
+  // 远程执行主机：hostId 原样进 location
+  calls.length = 0;
+  files.read = async (...args) => { calls.push(['read', ...args]); return page(JSON.stringify({ title: 'Remote' }), true); };
+  await mod.loadStatus(files, 's', '/home/me/proj', 'dev-01');
+  assert.deepEqual(calls[0].slice(0, 3), ['search', 's', { hostId: 'dev-01', path: '/home/me/proj' }]);
+  assert.deepEqual(calls[1].slice(0, 3), ['read', 's', { hostId: 'dev-01', path: '/home/me/proj/examples/demo/.webgal-status.json' }]);
+});
+
+test('subscribeChanges watches the status file by WorkspaceLocation and stops the follower through a bound dispose', async () => {
   const mod = loadClientSpec().factory(requireReact);
   // workspaceFiles.changes 返回的 Follower 的真实形状：只有 dispose()（依赖 this），没有 unsubscribe
   const makeFollower = () => ({
@@ -710,21 +754,23 @@ test('subscribeChanges stops the follower through a bound dispose and survives a
   });
   const follower = makeFollower();
   const seen = [];
-  const stop = mod.subscribeChanges({ changes: async () => follower }, 's', () => seen.push('change'));
+  const watched = [];
+  const stop = mod.subscribeChanges({ changes: async (...args) => { watched.push(args); return follower; } }, 's', { path: '/ws/.webgal-status.json' }, () => seen.push('change'));
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.deepEqual(seen, ['change'], 'change frames reach the callback');
+  assert.deepEqual(watched, [['s', { path: '/ws/.webgal-status.json' }]], 'changes receives (sessionId, location) — never a bare relative path');
   assert.doesNotThrow(() => stop(), 'cleanup must call dispose on the follower, never unbound');
   assert.ok(follower.disposed >= 1, 'the follower was disposed');
   // 卸载发生在流就绪之前：晚到的 follower 也要被 dispose，不能泄漏
   const late = makeFollower();
   let resolveChanges;
-  const stopLate = mod.subscribeChanges({ changes: () => new Promise((resolve) => { resolveChanges = resolve; }) }, 's', () => {});
+  const stopLate = mod.subscribeChanges({ changes: () => new Promise((resolve) => { resolveChanges = resolve; }) }, 's', { path: '/ws/.webgal-status.json' }, () => {});
   stopLate();
   resolveChanges(late);
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(late.disposed, 1);
   // 流本身不可用：吞掉，面板退回手动刷新
-  assert.doesNotThrow(() => mod.subscribeChanges({ changes: async () => { throw new Error('no watch'); } }, 's', () => {})());
+  assert.doesNotThrow(() => mod.subscribeChanges({ changes: async () => { throw new Error('no watch'); } }, 's', { path: '/ws/.webgal-status.json' }, () => {})());
 });
 
 test('static review guards: theme tokens exist, one grid only in the wide branch, four semantic colors, state sync without banners', () => {
