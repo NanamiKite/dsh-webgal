@@ -9,6 +9,10 @@
  * （commands.js），经 remote.commands.execute 直达 Host，不经过模型。面板与 Agent 工具走同一个
  * Host 函数，所以面板保存的脚本与 Agent 写的受同一套 lint 校验。
  *
+ * 寻址：workspaceFiles 的六个 RPC 都以 WorkspaceLocation（{ path, hostId? }，绝对路径）寻址（DSH 0.4.0-alpha.2 起），
+ * 面板从槽位标准 props 取会话工作区坐标（cwd / hostId），把工程相对路径接成绝对路径再去读；
+ * /webgal 命令的 dir 仍相对会话工作区，由 Host 解析。
+ *
  * 拖进来的素材：先经宿主 ctx.fileUpload.upload 拿到回执，再作为命令附件交给 Host 原样落盘。
  *
  * 横屏：WebGAL 是 16:9。游戏帧始终按 16:9 等比放进可用宽度与预览区限高（单栏 clamp(220px, 42vh, 400px)，不拉伸）；
@@ -453,12 +457,32 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
       });
     }
 
-    /** 分页读完一个文本文件（WorkspaceFileRead 按行分页，text 不带末尾换行）。 */
-    async function readText(files, sessionId, rel) {
+    /** 绝对路径判定，与宿主 isAbsoluteWorkspacePath 同义：POSIX、Windows 盘符或 UNC 前缀。 */
+    const isAbsolutePath = (p) => p.startsWith('/') || /^[A-Za-z]:[/\\]/.test(p) || p.startsWith('\\');
+
+    /**
+     * 把工作区相对路径接到会话工作区的绝对路径上（绝对路径原样返回；空或 "." 就是根本身）。
+     * 分隔符跟随 cwd 的写法，与宿主 resolveWorkspacePath 一致——Host 按它收到的拼写做授权根包含检查。
+     */
+    function workspaceJoin(cwd, rel) {
+      // 先判绝对再剥前导 "./"：UNC 路径以 "\\" 开头，剥分隔符会吃掉它的双反斜杠前缀
+      if (isAbsolutePath(String(rel ?? ''))) return rel;
+      const clean = String(rel ?? '').replace(/^(?:\.?[/\\])+/, '');
+      const base = String(cwd ?? '').replace(/[/\\]+$/, '');
+      if (clean === '' || clean === '.') return base;
+      const separator = /^[A-Za-z]:[\\/]/.test(base) && base.includes('\\') ? '\\' : '/';
+      return `${base}${separator}${clean}`;
+    }
+
+    /** workspaceFiles RPC 的第二参数（WorkspaceLocation）：hostId 省略即本机文件系统。 */
+    const locate = (cwd, rel, hostId) => (hostId === undefined ? { path: workspaceJoin(cwd, rel) } : { hostId, path: workspaceJoin(cwd, rel) });
+
+    /** 分页读完一个文本文件（WorkspaceFileRead 按行分页，text 不带末尾换行）。location 是 WorkspaceLocation。 */
+    async function readText(files, sessionId, location) {
       const parts = [];
       let offset = 1;
       for (;;) {
-        const page = await files.read(sessionId, rel, { offset, limit: READ_PAGE_LINES });
+        const page = await files.read(sessionId, location, { offset, limit: READ_PAGE_LINES });
         if (!page.ok) return { error: describe(page.error) };
         parts.push(page.value.text);
         if (page.value.eof || page.value.lines === 0) break;
@@ -467,21 +491,21 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
       return { value: parts.join('\n') };
     }
 
-    /** 工程相对会话工作区的路径（"." 表示工作区根本身）→ game/scene 下某个脚本文件的相对路径。 */
+    /** 工程相对会话工作区的路径（"." 表示工作区根本身）→ game/scene 下某个脚本文件的工作区相对路径。 */
     const scenePath = (dir, scene) => `${dir === '.' ? '' : `${dir}/`}game/scene/${scene}`;
 
     /**
-     * 订阅状态文件变化，返回 stop()。
+     * 订阅状态文件变化（location 是状态文件的 WorkspaceLocation），返回 stop()。
      * workspaceFiles.changes 返回的是 Follower（AsyncIterable）：只有 dispose() 方法，没有 unsubscribe，
      * 而 dispose 依赖 this，必须绑定在对象上调用；裸函数调用会在 React 清理阶段抛 "reading 'disposed'"，
      * 被侧栏的错误边界吃掉后整块侧栏内容消失。
      */
-    function subscribeChanges(files, sessionId, onChange) {
+    function subscribeChanges(files, sessionId, location, onChange) {
       let changes;
       let stopped = false;
       (async () => {
         try {
-          changes = await files.changes(sessionId, STATUS_FILE);
+          changes = await files.changes(sessionId, location);
           if (stopped) { changes.dispose?.(); return; }
           for await (const frame of changes) {
             if (stopped) break;
@@ -493,17 +517,20 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
       return () => { stopped = true; changes?.dispose?.(); };
     }
 
-    /** 在会话工作区内定位状态文件并读取；返回 { status, path } 或 { none } 或 { error }。 */
-    async function loadStatus(files, sessionId) {
+    /**
+     * 在会话工作区内定位状态文件并读取；cwd / hostId 是会话工作区坐标。返回 { status, path } 或 { none } 或 { error }。
+     * 命中路径相对搜索目录（即工作区根），所以 path 就是工程相对路径。
+     */
+    async function loadStatus(files, sessionId, cwd, hostId) {
       // WorkspaceFileSearchRequest 的三个字段在 wire 上都是必填（Typert 边界校验会拒绝缺字段）。
       // respectGitignore: false —— 生成文件常被写进 .gitignore，面板必须仍能找到它。
-      const found = await files.search(sessionId, { query: STATUS_FILE, excludedPaths: [], includeHidden: true, respectGitignore: false });
+      const found = await files.search(sessionId, locate(cwd, '.', hostId), { query: STATUS_FILE, excludedPaths: [], includeHidden: true, respectGitignore: false });
       if (!found.ok) return { error: describe(found.error) };
       const hits = found.value.matches.filter((m) => m.path === STATUS_FILE || m.path.endsWith(`/${STATUS_FILE}`));
       if (hits.length === 0) return { none: true };
       // 多个工程时取路径最短的（最靠近工作区根），并把路径显示出来让用户知道看的是哪个
       const rel = hits.map((m) => m.path).sort((a, b) => a.length - b.length)[0];
-      const text = await readText(files, sessionId, rel);
+      const text = await readText(files, sessionId, locate(cwd, rel, hostId));
       if (text.error) return { error: text.error };
       try {
         const status = JSON.parse(text.value);
@@ -2083,7 +2110,7 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
           React.createElement(Button, { primary: true, disabled: busy || picked.size === 0, onClick: () => onConfirm(items.filter((i) => picked.has(i.rel)).map((i) => i.rel)) }, t.cleanupConfirm(picked.size))));
     }
 
-    function Panel({ sessionId, files, locale, commands, fileUpload, sidebarRight, useTabInfo }) {
+    function Panel({ sessionId, files, locale, commands, fileUpload, sidebarRight, useTabInfo, useProjection, useSession }) {
       const t = strings(locale);
       const [state, setState] = useState({ phase: 'loading' });
       const [updating, setUpdating] = useState(false);
@@ -2100,10 +2127,17 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
       const [cleanupOpen, setCleanupOpen] = useState(false); // 「清理未用」确认浮层
       const [graphOpen, setGraphOpen] = useState(null); // 剧情分支图折叠状态：null = 默认（节点 ≥ 2 展开）
       const rootRef = useRef(null);
-      // 宿主框架注入的 useTabInfo() 返回当前页签记录；tab.actions.bindCommands 把刷新挂到 page.refresh 快捷键
+      // 宿主框架注入的标准 props：useTabInfo() 返回当前页签记录（tab.actions.bindCommands 把刷新挂到 page.refresh 快捷键）；
+      // useProjection / useSession 给出会话工作区坐标——与宿主侧栏文件页同一算法：远程执行主机的投影优先，
+      // 否则 workingDirectory 投影，最后回退到会话摘要里的原始目录。workspaceFiles 的 RPC 以它为绝对坐标
       const tabInfo = useTabInfo?.();
       const bindCommands = tabInfo?.tab?.actions?.bindCommands;
       const tabVisible = tabInfo?.tab?.visible;
+      const execHost = useProjection?.('workingDirectoryHost') ?? undefined;
+      const projectedCwd = useProjection?.('workingDirectory');
+      const sessionCwd = useSession?.((s) => s.cwd);
+      const hostId = execHost?.id;
+      const cwd = execHost?.cwd ?? (typeof projectedCwd === 'string' ? projectedCwd : sessionCwd);
       const bridge = createBridge({ sessionId, commands, fileUpload });
       // 主题兜底：把 readTheme 的结论写到根元素（data-wg-dark / data-wg-light），THEME_CSS 的变量表据此切换——宿主没给标记时靠
       // 背景亮度 / 媒体查询推断，宿主显式浅色时 data-wg-light 还能压掉 @media 兜底。只改 DOM 不进 state，组件全靠 CSS 变量取色。
@@ -2122,21 +2156,23 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
 
       const load = useCallback((quiet) => {
         if (quiet) setUpdating(true); else setState({ phase: 'loading' });
-        return loadStatus(files, sessionId).then((r) => {
+        return loadStatus(files, sessionId, cwd, hostId).then((r) => {
           setState(r);
           setUpdating(false);
         }, (e) => { setState({ error: e.message }); setUpdating(false); });
-      }, [files, sessionId]);
+      }, [files, sessionId, cwd, hostId]);
 
       useEffect(() => {
+        // 工作区坐标还没到（会话摘要未就绪）或根本没有：没有可搜索的根，保持当前状态，等坐标变化后这个 effect 重跑
+        if (cwd === undefined || cwd === '') return;
         let alive = true;
         let revision = 0;
         const run = (quiet) => { const n = ++revision; load(quiet).then(() => { if (alive && n === revision) setUpdating(false); }); };
         run(false);
         // 订阅状态文件变化：Host 每次工具或面板写入后重写它，面板自动重读
-        const stop = subscribeChanges(files, sessionId, () => { if (alive) run(true); });
+        const stop = subscribeChanges(files, sessionId, locate(cwd, STATUS_FILE, hostId), () => { if (alive) run(true); });
         return () => { alive = false; stop(); };
-      }, [load, files, sessionId]);
+      }, [load, files, sessionId, cwd, hostId]);
 
       // 量容器宽度：宽面板（弹出/全屏）时概览切左右两栏
       useEffect(() => {
@@ -2159,7 +2195,7 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
         if (snapshotHash === undefined || snapshotHash === target?.hash || snapshotHash === hashText(target?.content ?? '')) return;
         if (target.content !== target.saved) { setTarget((cur) => (cur ? { ...cur, conflict: true } : cur)); return; }
         let alive = true;
-        readText(files, sessionId, scenePath(dir, target.scene)).then((read) => {
+        readText(files, sessionId, locate(cwd, scenePath(dir, target.scene), hostId)).then((read) => {
           if (alive && !read.error) setTarget((cur) => (cur && cur.content === cur.saved ? { ...cur, content: read.value, saved: read.value, hash: hashText(read.value) } : cur));
         });
         return () => { alive = false; };
@@ -2235,7 +2271,7 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
         const openScript = (scene, { jumpLine, chapterId, title } = {}) => guarded(async () => {
           let text = t.template(title ?? scene);
           if (sceneSet.has(scene)) {
-            const read = await readText(files, sessionId, scenePath(dir, scene));
+            const read = await readText(files, sessionId, locate(cwd, scenePath(dir, scene), hostId));
             if (read.error) throw new Error(read.error);
             text = read.value;
           }
@@ -2413,7 +2449,7 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
               sceneLabel, busy, preview: s.preview, previewRuntime: s.previewRuntime, mtimes: s.assetMtimes, stageWidth: width, notice, onDismiss: () => setNotice(null),
               onSave: saveScript, onSwitch: (scene) => openScript(scene), onPlayFrom: playFrom, onStartPreview: () => runPreview('start'),
               onReload: () => guarded(async () => {
-                const read = await readText(files, sessionId, scenePath(dir, target.scene));
+                const read = await readText(files, sessionId, locate(cwd, scenePath(dir, target.scene), hostId));
                 if (read.error) throw new Error(read.error);
                 setTarget((cur) => (cur ? { ...cur, content: read.value, saved: read.value, hash: hashText(read.value), conflict: false } : cur));
               }),
@@ -2446,11 +2482,15 @@ ${DARK_SELECTOR}{${cssVars(WG.dark)}}
     }
 
     return {
-      inject: ['slots', 'locale', 'sidebarRightTabs', 'sidebarRight', 'remote', 'remote.workspaceFiles', 'remote.commands', 'fileUpload'],
+      // 关联服务键用 ":"（Cordis 关联子服务，DSH 0.4.0-alpha.1 起）；ctx.remote.xxx 的属性访问写法不变
+      inject: ['slots', 'locale', 'sidebarRightTabs', 'sidebarRight', 'remote', 'remote:workspaceFiles', 'remote:commands', 'fileUpload'],
       // 测试用：与 src/hash.js 做一致性比对；subscribeChanges 单测“卸载时 dispose 必须绑定调用”；
-      // 快捷插入与行号标记是纯函数，单测光标位置与错误优先
+      // 快捷插入与行号标记是纯函数，单测光标位置与错误优先；locate / workspaceJoin / loadStatus 单测 WorkspaceLocation 的拼法
       hashText,
       subscribeChanges,
+      locate,
+      workspaceJoin,
+      loadStatus,
       insertStatement,
       appendVoice,
       marksFrom,

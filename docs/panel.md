@@ -146,4 +146,4 @@ WebGAL 是 16:9 横屏游戏，侧边栏是竖的。面板不拉伸画面：游�
 
 ## 依赖的宿主服务
 
-浏览器半侧注入 `remote.workspaceFiles`（读）、`remote.commands`（写）、`fileUpload`（上传素材）、`sidebarRight`（弹出 / 停靠）。Host 半侧注入 `commands`、`workingDirectory`，读取附件时按需取 `attachments`，缺少时 `asset` 动作返回明确错误。
+浏览器半侧注入 `remote:workspaceFiles`（读）、`remote:commands`（写）、`fileUpload`（上传素材）、`sidebarRight`（弹出 / 停靠）。`workspaceFiles` 的每个 RPC 都以 `WorkspaceLocation`（`{ path, hostId? }`，绝对路径）寻址：面板从页签槽位的标准 props 取会话工作区坐标——`useProjection('workingDirectoryHost')` 给出远程执行主机的 `id` / `cwd`，否则用 `useProjection('workingDirectory')`，再回退到 `useSession(s => s.cwd)`——然后把工程相对路径接成绝对路径去读状态文件和脚本；`/webgal` 命令的 `dir` 仍相对会话工作区，由 Host 解析。Host 半侧注入 `commands`、`workingDirectory`，读取附件时按需取 `attachments`，缺少时 `asset` 动作返回明确错误。
